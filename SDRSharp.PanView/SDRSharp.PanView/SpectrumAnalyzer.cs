@@ -284,6 +284,217 @@ namespace SDRSharp.PanView
 			}
 		}
 
+		// ------------------------------------------------------------------
+		//  无障碍支持：只读快照接口，供主程序朗读频谱内容。
+		//  全部只读，不参与绘制与 FFT 计算；数据未就绪时返回安全值，不抛异常。
+		// ------------------------------------------------------------------
+
+		/// <summary>当前频谱数据的点数（显示宽度上的采样列数）。未就绪返回 0。</summary>
+		public int SpectrumBinCount
+		{
+			get
+			{
+				byte[] envelope = this._scaledSpectrumEnvelope;
+				return (envelope == null) ? 0 : envelope.Length;
+			}
+		}
+
+		/// <summary>取某个点位的幅度（0-255，越大越强）。越界或未就绪返回 -1。</summary>
+		public int GetSpectrumLevel(int bin)
+		{
+			byte[] envelope = this._scaledSpectrumEnvelope;
+			if (envelope == null || bin < 0 || bin >= envelope.Length)
+			{
+				return -1;
+			}
+			return (int)envelope[bin];
+		}
+
+		/// <summary>把点位下标换算成实际频率（Hz）。越界或未就绪返回 0。</summary>
+		public long GetFrequencyAtBin(int bin)
+		{
+			byte[] envelope = this._scaledSpectrumEnvelope;
+			if (envelope == null || envelope.Length == 0 || bin < 0 || bin >= envelope.Length)
+			{
+				return 0L;
+			}
+			long leftEdge = this._displayCenterFrequency - (long)(this._displayedBandwidth / 2);
+			double offset = (double)bin * (double)this._displayedBandwidth / (double)envelope.Length;
+			return leftEdge + (long)offset;
+		}
+
+		/// <summary>取某个点位的强度（分贝），按当前显示范围与偏移换算。无效时返回 NaN。</summary>
+		public float GetLevelInDb(int bin)
+		{
+			int level = this.GetSpectrumLevel(bin);
+			if (level < 0)
+			{
+				return float.NaN;
+			}
+			return (float)this._displayOffset + (float)level * (float)this._displayRange / 255f;
+		}
+
+		/// <summary>底噪分贝：取整个显示范围幅度的中位数，单点强信号不会把基准拉高。</summary>
+		public float GetNoiseFloorInDb()
+		{
+			byte[] envelope = this._scaledSpectrumEnvelope;
+			if (envelope == null || envelope.Length == 0)
+			{
+				return float.NaN;
+			}
+			int median = this.GetNoiseFloorByte();
+			return (float)this._displayOffset + (float)median * (float)this._displayRange / 255f;
+		}
+
+		/// <summary>整个显示范围的幅度极差（分贝）。接近 0 说明数据是一片空白，设备没在输出。</summary>
+		public float GetSpectrumSpanInDb()
+		{
+			byte[] envelope = this._scaledSpectrumEnvelope;
+			if (envelope == null || envelope.Length == 0)
+			{
+				return float.NaN;
+			}
+			int min = 255;
+			int max = 0;
+			for (int i = 0; i < envelope.Length; i++)
+			{
+				int value = (int)envelope[i];
+				if (value > max)
+				{
+					max = value;
+				}
+				if (value < min)
+				{
+					min = value;
+				}
+			}
+			return (float)(max - min) * (float)this._displayRange / 255f;
+		}
+
+		/// <summary>
+		/// 找高于底噪指定分贝的局部峰，按强度降序返回点位下标。
+		/// maxCount 小于等于 0 时返回全部。相比用固定字节阈值，这里以底噪为基准，
+		/// 更贴合"这一格到底有没有信号"的判断。
+		/// </summary>
+		public int[] GetSignalsAboveNoise(float thresholdDb, int maxCount)
+		{
+			byte[] envelope = this._scaledSpectrumEnvelope;
+			if (envelope == null || envelope.Length < 3 || this._displayRange <= 0)
+			{
+				return new int[0];
+			}
+			float perUnit = (float)this._displayRange / 255f;
+			if (perUnit <= 0f)
+			{
+				return new int[0];
+			}
+			int thresholdUnits = (int)Math.Ceiling((double)(thresholdDb / perUnit));
+			if (thresholdUnits < 1)
+			{
+				thresholdUnits = 1;
+			}
+			int gate = this.GetNoiseFloorByte() + thresholdUnits;
+			if (gate > 255)
+			{
+				gate = 255;
+			}
+			const int MergeWidth = 4;
+			List<int> peaks = new List<int>();
+			for (int i = 1; i < envelope.Length - 1; i++)
+			{
+				int current = (int)envelope[i];
+				if (current < gate)
+				{
+					continue;
+				}
+				if ((int)envelope[i - 1] > current || (int)envelope[i + 1] > current)
+				{
+					continue;
+				}
+				if (peaks.Count > 0 && i - peaks[peaks.Count - 1] <= MergeWidth)
+				{
+					int last = peaks[peaks.Count - 1];
+					if (current > (int)envelope[last])
+					{
+						peaks[peaks.Count - 1] = i;
+					}
+					continue;
+				}
+				peaks.Add(i);
+			}
+			if (peaks.Count == 0)
+			{
+				return new int[0];
+			}
+			peaks.Sort(delegate(int a, int b)
+			{
+				return ((int)envelope[b]).CompareTo((int)envelope[a]);
+			});
+			if (maxCount > 0 && peaks.Count > maxCount)
+			{
+				peaks.RemoveRange(maxCount, peaks.Count - maxCount);
+			}
+			return peaks.ToArray();
+		}
+
+		/// <summary>以字节为单位的底噪（0~255），用 256 格直方图取中位数，O(n) 且无额外分配。</summary>
+		private int GetNoiseFloorByte()
+		{
+			byte[] envelope = this._scaledSpectrumEnvelope;
+			if (envelope == null || envelope.Length == 0)
+			{
+				return 0;
+			}
+			int[] histogram = new int[256];
+			for (int i = 0; i < envelope.Length; i++)
+			{
+				histogram[envelope[i]]++;
+			}
+			int half = (envelope.Length + 1) / 2;
+			int accumulated = 0;
+			for (int value = 0; value < 256; value++)
+			{
+				accumulated += histogram[value];
+				if (accumulated >= half)
+				{
+					return value;
+				}
+			}
+			return 0;
+		}
+
+		/// <summary>
+		/// 找出显示范围内最强的若干个峰，返回按幅度降序的点位下标。
+		/// windowSize 为判定峰值的邻域宽度，传 0 或负数按 5 处理。
+		/// </summary>
+		public int[] GetStrongestPeaks(int maxCount, int windowSize)
+		{
+			byte[] envelope = this._scaledSpectrumEnvelope;
+			if (envelope == null || envelope.Length == 0 || maxCount <= 0)
+			{
+				return new int[0];
+			}
+			if (windowSize <= 0)
+			{
+				windowSize = 5;
+			}
+			List<int> found = new List<int>();
+			PeakDetector.GetPeaks(envelope, found, windowSize);
+			if (found.Count == 0)
+			{
+				return new int[0];
+			}
+			found.Sort(delegate(int a, int b)
+			{
+				return ((int)envelope[b]).CompareTo((int)envelope[a]);
+			});
+			if (found.Count > maxCount)
+			{
+				found.RemoveRange(maxCount, found.Count - maxCount);
+			}
+			return found.ToArray();
+		}
+
 		public int DisplayRange
 		{
 			get

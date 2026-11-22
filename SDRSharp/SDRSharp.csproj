@@ -35,7 +35,7 @@
     </Reference>
     <Reference Include="SDRSharp.FrequencyEdit, Version=1.0.0.0, Culture=neutral, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
-      <HintPath>..\SDRSharp.FrequencyEdit\SDRSharp.FrequencyEdit\bin\Debug\SDRSharp.FrequencyEdit.dll</HintPath>
+      <HintPath>..\SDRSharp.FrequencyEdit\bin\Debug\SDRSharp.FrequencyEdit.dll</HintPath>
     </Reference>
     <Reference Include="SDRSharp.PanView">
       <HintPath>..\SDRSharp.PanView\bin\Debug\SDRSharp.PanView.dll</HintPath>
@@ -54,6 +54,9 @@
     </Reference>
     <Reference Include="System.Configuration">
       <HintPath>C:\Windows\Microsoft.NET\assembly\GAC_MSIL\System.Configuration\v4.0_4.0.0.0__b03f5f7f11d50a3a\System.Configuration.dll</HintPath>
+    </Reference>
+    <Reference Include="Accessibility">
+      <HintPath>C:\Windows\Microsoft.NET\assembly\GAC_MSIL\Accessibility\v4.0_4.0.0.0__b03f5f7f11d50a3a\Accessibility.dll</HintPath>
     </Reference>
   </ItemGroup>
   <ItemGroup>
@@ -109,6 +112,9 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="SDRSharp\Program.cs" />
+    <Compile Include="SDRSharp\ZdsrSpeech.cs" />
+    <Compile Include="SDRSharp\AccessibilityAnnouncer.cs" />
+    <Compile Include="SDRSharp\A11yTrackBar.cs" />
     <Compile Include="SDRSharp\SharpControlProxy.cs" />
   </ItemGroup>
   <ItemGroup>
@@ -128,6 +134,11 @@
     <EmbeddedResource Include="SDRSharp\MainForm.resx">
       <DependentUpon>MainForm.cs</DependentUpon>
     </EmbeddedResource>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- App.config 原先未登记，MSBuild 的 FindAppConfigFile 只从 None/Content 中查找，
+         导致从不生成 SDRSharp.exe.config，A11y 配置无载体。此处按标准写法补登记。 -->
+    <None Include="SDRSharp\App.config" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

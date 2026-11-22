@@ -114,12 +114,12 @@ namespace SDRSharp.FrontEnds.AirspyHF
 			{
 				uint[] array = new uint[num];
 				uint[] array2 = array;
-				airspyhf_error airspyhf_error;
+				airspyhf_error airspyhfError;
 				fixed (uint* buffer = array2)
 				{
-					airspyhf_error = NativeMethods.airspyhf_get_samplerates(this._dev, buffer, num);
+					airspyhfError = NativeMethods.airspyhf_get_samplerates(this._dev, buffer, num);
 				}
-				if (airspyhf_error == airspyhf_error.SUCCESS)
+				if (airspyhfError == airspyhf_error.SUCCESS)
 				{
 					this._deviceSampleRate = array[0];
 					NativeMethods.airspyhf_set_samplerate(this._dev, this._deviceSampleRate);

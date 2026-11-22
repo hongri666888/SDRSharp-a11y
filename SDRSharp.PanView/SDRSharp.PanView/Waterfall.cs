@@ -1,5 +1,6 @@
 using SDRSharp.Radio;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -131,6 +132,9 @@ namespace SDRSharp.PanView
 		private Point _cursorPosition;
 
 		private string _customTitle;
+
+		// 当前位图中已写入的有效历史行数。新行从顶部写入，行号越大越旧。
+		private int _rowsAvailable;
 
 		private Timer _performTimer;
 
@@ -686,6 +690,7 @@ namespace SDRSharp.PanView
 					this.OnLineInserted(new LineInsertEventArgs(ptr2, this._scaledSpectrum.Length));
 				}
 				this._buffer.UnlockBits(bitmapData);
+				this._rowsAvailable = Math.Min(this._rowsAvailable + 1, this._buffer.Height);
 				this._scanlines++;
 				if (this._scanlines >= this.TimestampInterval)
 				{
@@ -845,6 +850,66 @@ namespace SDRSharp.PanView
 			}
 		}
 
+		/// <summary>
+		/// 创建只读托管快照。必须在 UI 线程调用；不向调用方暴露位图或像素指针。
+		/// 行 0 是最新帧，行号越大越旧；左右各 30 像素的界面边距不会进入快照。
+		/// </summary>
+		public unsafe bool TryCreateSnapshot(int frameIntervalMs, out WaterfallSnapshot snapshot)
+		{
+			snapshot = null;
+			if (this.InvokeRequired)
+			{
+				throw new InvalidOperationException("Waterfall snapshot must be created on the UI thread.");
+			}
+			if (this._buffer == null || this._buffer.Width <= 60 || this._buffer.Height <= 0)
+			{
+				return false;
+			}
+			int rows = Math.Min(this._rowsAvailable, this._buffer.Height);
+			if (rows <= 0 || this._gradientPixels == null || this._gradientPixels.Length == 0)
+			{
+				return false;
+			}
+			int columns = this._buffer.Width - 60;
+			int[] pixels = new int[columns * rows];
+			Rectangle rect = new Rectangle(0, 0, this._buffer.Width, rows);
+			BitmapData bitmapData = this._buffer.LockBits(rect, ImageLockMode.ReadOnly, this._buffer.PixelFormat);
+			try
+			{
+				for (int y = 0; y < rows; y++)
+				{
+					byte* rowAddress = (byte*)bitmapData.Scan0;
+					if (bitmapData.Stride > 0)
+					{
+						rowAddress += y * bitmapData.Stride;
+					}
+					else
+					{
+						rowAddress += (rows - 1 - y) * (-bitmapData.Stride);
+					}
+					int* source = (int*)(rowAddress + 30 * 4);
+					int destination = y * columns;
+					for (int x = 0; x < columns; x++)
+					{
+						pixels[destination + x] = source[x];
+					}
+				}
+			}
+			finally
+			{
+				this._buffer.UnlockBits(bitmapData);
+			}
+			snapshot = new WaterfallSnapshot(
+				columns,
+				rows,
+				this._displayCenterFrequency,
+				this._displayedBandwidth,
+				Math.Max(1, frameIntervalMs),
+				pixels,
+				this._gradientPixels);
+			return true;
+		}
+
 		private unsafe void CopyMainBuffer()
 		{
 			if (this._buffer.Width > 0 && this._buffer.Height > 0)
@@ -901,6 +966,7 @@ namespace SDRSharp.PanView
 					int width2 = clientRectangle.Width;
 					clientRectangle = base.ClientRectangle;
 					this._buffer2 = new Bitmap(width2, clientRectangle.Height, PixelFormat.Format32bppPArgb);
+					this._rowsAvailable = Math.Min(this._rowsAvailable, this._buffer.Height);
 					int num = this._buffer.Width - 60;
 					float[] smoothedSpectrum = this._smoothedSpectrum;
 					this._scaledSpectrum = new byte[num];
@@ -1275,6 +1341,175 @@ namespace SDRSharp.PanView
 			{
 				this.UpdateFrequency(this._frequency + this._stepSize * Math.Sign(e.Delta), FrequencyChangeSource.Scroll);
 			}
+		}
+	}
+
+	/// <summary>
+	/// 瀑布图的只读托管快照。行 0 为最新帧，行号越大越旧。
+	/// 调用方可读取频率映射和渐变强度，但不能取得或修改原始位图。
+	/// </summary>
+	public sealed class WaterfallSnapshot
+	{
+		private readonly int[] _pixels;
+
+		private readonly Dictionary<int, int> _gradientIndexes = new Dictionary<int, int>();
+
+		private readonly long _leftFrequencyHz;
+
+		public int Columns
+		{
+			get;
+			private set;
+		}
+
+		public int RowsAvailable
+		{
+			get;
+			private set;
+		}
+
+		public long DisplayCenterFrequencyHz
+		{
+			get;
+			private set;
+		}
+
+		public int DisplayedBandwidthHz
+		{
+			get;
+			private set;
+		}
+
+		public int FrameIntervalMs
+		{
+			get;
+			private set;
+		}
+
+		public DateTime CapturedAt
+		{
+			get;
+			private set;
+		}
+
+		public long LeftFrequencyHz
+		{
+			get
+			{
+				return this._leftFrequencyHz;
+			}
+		}
+
+		public long RightFrequencyHz
+		{
+			get
+			{
+				return this.GetFrequencyAtColumn(this.Columns - 1);
+			}
+		}
+
+		internal WaterfallSnapshot(
+			int columns,
+			int rows,
+			long displayCenterFrequencyHz,
+			int displayedBandwidthHz,
+			int frameIntervalMs,
+			int[] pixels,
+			int[] gradientPixels)
+		{
+			this.Columns = columns;
+			this.RowsAvailable = rows;
+			this.DisplayCenterFrequencyHz = displayCenterFrequencyHz;
+			this.DisplayedBandwidthHz = displayedBandwidthHz;
+			this.FrameIntervalMs = Math.Max(1, frameIntervalMs);
+			this.CapturedAt = DateTime.Now;
+			this._pixels = pixels;
+			this._leftFrequencyHz = displayCenterFrequencyHz - (long)(displayedBandwidthHz / 2);
+			for (int i = 0; i < gradientPixels.Length; i++)
+			{
+				if (!this._gradientIndexes.ContainsKey(gradientPixels[i]))
+				{
+					this._gradientIndexes.Add(gradientPixels[i], i);
+				}
+			}
+		}
+
+		/// <summary>返回该像素对应的渐变强度索引；时间标记文字等非渐变颜色返回 -1。</summary>
+		public int GetIntensityIndex(int row, int column)
+		{
+			if (row < 0 || row >= this.RowsAvailable || column < 0 || column >= this.Columns)
+			{
+				return -1;
+			}
+			int index;
+			if (!this._gradientIndexes.TryGetValue(this._pixels[row * this.Columns + column], out index))
+			{
+				return -1;
+			}
+			return index;
+		}
+
+		/// <summary>以轻量抽样判断快照中是否至少有可见热区，避免把全黑新缓冲当作有效历史。</summary>
+		public bool HasMeaningfulData()
+		{
+			for (int i = 0; i < this._pixels.Length; i++)
+			{
+				int index;
+				if (this._gradientIndexes.TryGetValue(this._pixels[i], out index) && index >= 2)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public long GetFrequencyAtColumn(int column)
+		{
+			if (this.Columns <= 0 || this.DisplayedBandwidthHz <= 0)
+			{
+				return this.DisplayCenterFrequencyHz;
+			}
+			if (column < 0)
+			{
+				column = 0;
+			}
+			else if (column >= this.Columns)
+			{
+				column = this.Columns - 1;
+			}
+			return this._leftFrequencyHz + (long)((double)column * (double)this.DisplayedBandwidthHz / (double)this.Columns);
+		}
+
+		public int FindColumn(long frequencyHz)
+		{
+			if (this.Columns <= 0 || this.DisplayedBandwidthHz <= 0)
+			{
+				return 0;
+			}
+			int column = (int)Math.Round((double)(frequencyHz - this._leftFrequencyHz) * (double)this.Columns / (double)this.DisplayedBandwidthHz);
+			if (column < 0)
+			{
+				return 0;
+			}
+			if (column >= this.Columns)
+			{
+				return this.Columns - 1;
+			}
+			return column;
+		}
+
+		public double GetApproximateAgeSeconds(int row)
+		{
+			if (row < 0)
+			{
+				row = 0;
+			}
+			return (double)(row * this.FrameIntervalMs) / 1000.0;
+		}
+
+		public double GetApproximateDurationSeconds()
+		{
+			return (double)(this.RowsAvailable * this.FrameIntervalMs) / 1000.0;
 		}
 	}
 }

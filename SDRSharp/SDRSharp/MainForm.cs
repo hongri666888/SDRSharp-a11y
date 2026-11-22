@@ -314,20 +314,22 @@ namespace SDRSharp
 
 		private PictureBox logoPictureBox;
 
-		private static readonly string _baseTitle = "SDR# v" + Assembly.GetExecutingAssembly().GetName().Version;
+		// 版本号只取前三段：AssemblyVersion 在元数据里固定四个字段，写成三段会被补成
+		// 三段加 ".0"，ToString() 直接拼出来就会多一个 ".0" 尾巴，因此这里用 ToString(3)。
+		private static readonly string _baseTitle = "SDR# v" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
 
 		private static readonly int[] _defaultNFMState = new int[12]
 		{
-			8000,
+			12500,
 			1000,
 			3,
-			50,
+			30,
 			1,
 			1000,
 			1,
 			12,
 			0,
-			0,
+			1,
 			0,
 			0
 		};
@@ -341,39 +343,39 @@ namespace SDRSharp
 			0,
 			1000,
 			1,
-			17,
+			11,
 			0,
-			0,
+			1,
 			0,
 			0
 		};
 
 		private static readonly int[] _defaultAMState = new int[12]
 		{
-			10000,
+			9000,
 			1000,
 			3,
 			50,
 			0,
 			1000,
 			1,
-			4,
+			10,
 			0,
 			1,
-			0,
-			0
+			1,
+			1
 		};
 
 		private static readonly int[] _defaultSSBState = new int[12]
 		{
-			2400,
+			2700,
 			1000,
 			3,
 			50,
 			0,
 			1000,
 			1,
-			1,
+			2,
 			0,
 			1,
 			0,
@@ -389,7 +391,7 @@ namespace SDRSharp
 			0,
 			1000,
 			1,
-			1,
+			2,
 			0,
 			1,
 			0,
@@ -398,14 +400,14 @@ namespace SDRSharp
 
 		private static readonly int[] _defaultCWState = new int[12]
 		{
-			300,
+			500,
 			1000,
 			3,
 			50,
 			0,
-			1000,
+			700,
 			1,
-			1,
+			2,
 			0,
 			1,
 			0,
@@ -429,6 +431,11 @@ namespace SDRSharp
 		};
 
 		private const long DefaultFrontEndFrequency = 103000000L;
+
+		// R820T2 调谐器只覆盖 24 到 1766 兆赫，低于这条线必须走直接采样（调谐器被旁路）。
+		// 插件里同一个阈值是 RtlSdrControllerDialog.AutomaticQuadratureThresholdHz，
+		// 两处必须一致，否则念出来的采样模式和设备实际用的会错开。
+		private const long RtlDirectSamplingThresholdHz = 24000000L;
 
 		private const int DefaultFrontEndSpectrumWidth = 250000;
 
@@ -1329,8 +1336,8 @@ namespace SDRSharp
 			ComponentResourceManager componentResourceManager = new ComponentResourceManager(typeof(MainForm));
 			this.openDlg = new OpenFileDialog();
 			this.iqTimer = new System.Windows.Forms.Timer(this.components);
-			this.fftContrastTrackBar = new TrackBar();
-			this.fftZoomTrackBar = new TrackBar();
+			this.fftContrastTrackBar = new A11yTrackBar();
+			this.fftZoomTrackBar = new A11yTrackBar();
 			this.label19 = new Label();
 			this.label20 = new Label();
 			this.controlPanel = new Panel();
@@ -1401,15 +1408,15 @@ namespace SDRSharp
 			this.groupBox1 = new GroupBox();
 			this.tableLayoutPanel5 = new TableLayoutPanel();
 			this.label28 = new Label();
-			this.fftSpeedTrackBar = new TrackBar();
+			this.fftSpeedTrackBar = new A11yTrackBar();
 			this.smoothingGroupBox = new GroupBox();
 			this.tableLayoutPanel4 = new TableLayoutPanel();
 			this.label23 = new Label();
-			this.wDecayTrackBar = new TrackBar();
-			this.wAttackTrackBar = new TrackBar();
+			this.wDecayTrackBar = new A11yTrackBar();
+			this.wAttackTrackBar = new A11yTrackBar();
 			this.label25 = new Label();
-			this.sDecayTrackBar = new TrackBar();
-			this.sAttackTrackBar = new TrackBar();
+			this.sDecayTrackBar = new A11yTrackBar();
+			this.sAttackTrackBar = new A11yTrackBar();
 			this.label24 = new Label();
 			this.label26 = new Label();
 			this.markPeaksCheckBox = new CheckBox();
@@ -1418,9 +1425,9 @@ namespace SDRSharp
 			this.gradientButton = new Button();
 			this.label3 = new Label();
 			this.spectrumStyleComboBox = new ComboBox();
-			this.fftOffsetTrackBar = new TrackBar();
-			this.fftRangeTrackBar = new TrackBar();
-			this.audioGainTrackBar = new TrackBar();
+			this.fftOffsetTrackBar = new A11yTrackBar();
+			this.fftRangeTrackBar = new A11yTrackBar();
+			this.audioGainTrackBar = new A11yTrackBar();
 			this.label17 = new Label();
 			this.scrollPanel = new Panel();
 			this.rightTableLayoutPanel = new TableLayoutPanel();
@@ -1527,7 +1534,7 @@ namespace SDRSharp
 			this.label19.Name = "label19";
 			this.label19.Size = new Size(34, 13);
 			this.label19.TabIndex = 19;
-			this.label19.Text = "Zoom";
+			this.label19.Text = "缩放";
 			this.label19.TextAlign = ContentAlignment.MiddleCenter;
 			this.label20.Anchor = AnchorStyles.None;
 			this.label20.AutoSize = true;
@@ -1535,7 +1542,7 @@ namespace SDRSharp
 			this.label20.Name = "label20";
 			this.label20.Size = new Size(46, 13);
 			this.label20.TabIndex = 20;
-			this.label20.Text = "Contrast";
+			this.label20.Text = "对比度";
 			this.label20.TextAlign = ContentAlignment.MiddleCenter;
 			this.controlPanel.AutoSize = true;
 			this.controlPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -1560,9 +1567,9 @@ namespace SDRSharp
 			this.sourceCollapsiblePanel.Margin = new Padding(0);
 			this.sourceCollapsiblePanel.Name = "sourceCollapsiblePanel";
 			this.sourceCollapsiblePanel.NextPanel = this.radioCollapsiblePanel;
-			this.sourceCollapsiblePanel.PanelTitle = "Source";
+			this.sourceCollapsiblePanel.PanelTitle = "信号源";
 			this.sourceCollapsiblePanel.Size = new Size(224, 52);
-			this.sourceCollapsiblePanel.TabIndex = 4;
+			this.sourceCollapsiblePanel.TabIndex = 0;
 			this.sourceTableLayoutPanel.Anchor = (AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
 			this.sourceTableLayoutPanel.AutoSize = true;
 			this.sourceTableLayoutPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -1584,7 +1591,7 @@ namespace SDRSharp
 			this.iqSourceComboBox.Location = new Point(3, 3);
 			this.iqSourceComboBox.Name = "iqSourceComboBox";
 			this.iqSourceComboBox.Size = new Size(218, 21);
-			this.iqSourceComboBox.TabIndex = 1;
+			this.iqSourceComboBox.TabIndex = 0;
 			this.iqSourceComboBox.SelectedIndexChanged += this.iqSourceComboBox_SelectedIndexChanged;
 			this.radioCollapsiblePanel.AutoHeight = false;
 			this.radioCollapsiblePanel.Content.Controls.Add(this.radioTableLayoutPanel);
@@ -1596,9 +1603,9 @@ namespace SDRSharp
 			this.radioCollapsiblePanel.Margin = new Padding(0);
 			this.radioCollapsiblePanel.Name = "radioCollapsiblePanel";
 			this.radioCollapsiblePanel.NextPanel = this.audioCollapsiblePanel;
-			this.radioCollapsiblePanel.PanelTitle = "Radio";
+			this.radioCollapsiblePanel.PanelTitle = "接收机";
 			this.radioCollapsiblePanel.Size = new Size(224, 365);
-			this.radioCollapsiblePanel.TabIndex = 0;
+			this.radioCollapsiblePanel.TabIndex = 1;
 			this.radioTableLayoutPanel.Anchor = (AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right);
 			this.radioTableLayoutPanel.ColumnCount = 4;
 			this.radioTableLayoutPanel.ColumnStyles.Add(new ColumnStyle());
@@ -1649,8 +1656,8 @@ namespace SDRSharp
 			this.swapIQCheckBox.Name = "swapIQCheckBox";
 			this.swapIQCheckBox.RightToLeft = RightToLeft.Yes;
 			this.swapIQCheckBox.Size = new Size(79, 17);
-			this.swapIQCheckBox.TabIndex = 25;
-			this.swapIQCheckBox.Text = "Swap I && Q";
+			this.swapIQCheckBox.TabIndex = 10;
+			this.swapIQCheckBox.Text = "交换 I && Q";
 			this.swapIQCheckBox.UseVisualStyleBackColor = true;
 			this.swapIQCheckBox.CheckedChanged += this.swapIQCheckBox_CheckedChanged;
 			this.frequencyShiftCheckBox.Anchor = AnchorStyles.Left;
@@ -1659,7 +1666,7 @@ namespace SDRSharp
 			this.frequencyShiftCheckBox.Name = "frequencyShiftCheckBox";
 			this.frequencyShiftCheckBox.Size = new Size(47, 17);
 			this.frequencyShiftCheckBox.TabIndex = 7;
-			this.frequencyShiftCheckBox.Text = "Shift";
+			this.frequencyShiftCheckBox.Text = "频移";
 			this.frequencyShiftCheckBox.UseVisualStyleBackColor = true;
 			this.frequencyShiftCheckBox.CheckedChanged += this.frequencyShiftCheckBox_CheckStateChanged;
 			this.tableLayoutPanel7.Anchor = (AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right);
@@ -1683,7 +1690,7 @@ namespace SDRSharp
 			this.tableLayoutPanel7.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
 			this.tableLayoutPanel7.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
 			this.tableLayoutPanel7.Size = new Size(219, 94);
-			this.tableLayoutPanel7.TabIndex = 32;
+			this.tableLayoutPanel7.TabIndex = 0;
 			this.amRadioButton.Anchor = AnchorStyles.Left;
 			this.amRadioButton.AutoSize = true;
 			this.amRadioButton.Location = new Point(60, 15);
@@ -1752,7 +1759,7 @@ namespace SDRSharp
 			this.rawRadioButton.Location = new Point(164, 62);
 			this.rawRadioButton.Name = "rawRadioButton";
 			this.rawRadioButton.Size = new Size(51, 17);
-			this.rawRadioButton.TabIndex = 6;
+			this.rawRadioButton.TabIndex = 7;
 			this.rawRadioButton.Text = "RAW";
 			this.rawRadioButton.UseVisualStyleBackColor = true;
 			this.rawRadioButton.CheckedChanged += this.modeRadioButton_CheckStateChanged;
@@ -1762,8 +1769,8 @@ namespace SDRSharp
 			this.useSquelchCheckBox.Location = new Point(3, 199);
 			this.useSquelchCheckBox.Name = "useSquelchCheckBox";
 			this.useSquelchCheckBox.Size = new Size(65, 17);
-			this.useSquelchCheckBox.TabIndex = 15;
-			this.useSquelchCheckBox.Text = "Squelch";
+			this.useSquelchCheckBox.TabIndex = 4;
+			this.useSquelchCheckBox.Text = "静噪";
 			this.useSquelchCheckBox.UseVisualStyleBackColor = true;
 			this.useSquelchCheckBox.CheckedChanged += this.useSquelchCheckBox_CheckedChanged;
 			this.stepSizeComboBox.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
@@ -1773,7 +1780,7 @@ namespace SDRSharp
 			this.stepSizeComboBox.Location = new Point(114, 271);
 			this.stepSizeComboBox.Name = "stepSizeComboBox";
 			this.stepSizeComboBox.Size = new Size(108, 21);
-			this.stepSizeComboBox.TabIndex = 21;
+			this.stepSizeComboBox.TabIndex = 6;
 			this.stepSizeComboBox.SelectedIndexChanged += this.stepSizeComboBox_SelectedIndexChanged;
 			this.cwShiftNumericUpDown.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.radioTableLayoutPanel.SetColumnSpan(this.cwShiftNumericUpDown, 2);
@@ -1795,7 +1802,7 @@ namespace SDRSharp
 			});
 			this.cwShiftNumericUpDown.Name = "cwShiftNumericUpDown";
 			this.cwShiftNumericUpDown.Size = new Size(108, 20);
-			this.cwShiftNumericUpDown.TabIndex = 18;
+			this.cwShiftNumericUpDown.TabIndex = 9;
 			this.cwShiftNumericUpDown.TextAlign = HorizontalAlignment.Right;
 			this.cwShiftNumericUpDown.ThousandsSeparator = true;
 			this.cwShiftNumericUpDown.Value = new decimal(new int[4]
@@ -1813,7 +1820,7 @@ namespace SDRSharp
 			this.label18.Name = "label18";
 			this.label18.Size = new Size(52, 13);
 			this.label18.TabIndex = 19;
-			this.label18.Text = "Step Size";
+			this.label18.Text = "步进";
 			this.label18.TextAlign = ContentAlignment.MiddleLeft;
 			this.label15.Anchor = AnchorStyles.Left;
 			this.label15.AutoSize = true;
@@ -1822,7 +1829,7 @@ namespace SDRSharp
 			this.label15.Name = "label15";
 			this.label15.Size = new Size(49, 13);
 			this.label15.TabIndex = 16;
-			this.label15.Text = "CW Shift";
+			this.label15.Text = "CW 频移";
 			this.label15.TextAlign = ContentAlignment.MiddleLeft;
 			this.squelchNumericUpDown.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.radioTableLayoutPanel.SetColumnSpan(this.squelchNumericUpDown, 2);
@@ -1830,7 +1837,7 @@ namespace SDRSharp
 			this.squelchNumericUpDown.Location = new Point(3, 222);
 			this.squelchNumericUpDown.Name = "squelchNumericUpDown";
 			this.squelchNumericUpDown.Size = new Size(105, 20);
-			this.squelchNumericUpDown.TabIndex = 17;
+			this.squelchNumericUpDown.TabIndex = 5;
 			this.squelchNumericUpDown.TextAlign = HorizontalAlignment.Right;
 			this.squelchNumericUpDown.ValueChanged += this.squelchNumericUpDown_ValueChanged;
 			this.filterBandwidthNumericUpDown.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
@@ -1859,7 +1866,7 @@ namespace SDRSharp
 			});
 			this.filterBandwidthNumericUpDown.Name = "filterBandwidthNumericUpDown";
 			this.filterBandwidthNumericUpDown.Size = new Size(105, 20);
-			this.filterBandwidthNumericUpDown.TabIndex = 13;
+			this.filterBandwidthNumericUpDown.TabIndex = 2;
 			this.filterBandwidthNumericUpDown.TextAlign = HorizontalAlignment.Right;
 			this.filterBandwidthNumericUpDown.ThousandsSeparator = true;
 			this.filterBandwidthNumericUpDown.Value = new decimal(new int[4]
@@ -1877,7 +1884,7 @@ namespace SDRSharp
 			this.label1.Name = "label1";
 			this.label1.Size = new Size(57, 13);
 			this.label1.TabIndex = 11;
-			this.label1.Text = "Bandwidth";
+			this.label1.Text = "带宽";
 			this.label1.TextAlign = ContentAlignment.MiddleLeft;
 			this.label5.Anchor = AnchorStyles.Left;
 			this.label5.AutoSize = true;
@@ -1886,7 +1893,7 @@ namespace SDRSharp
 			this.label5.Name = "label5";
 			this.label5.Size = new Size(33, 13);
 			this.label5.TabIndex = 12;
-			this.label5.Text = "Order";
+			this.label5.Text = "阶数";
 			this.label5.TextAlign = ContentAlignment.MiddleLeft;
 			this.filterOrderNumericUpDown.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.radioTableLayoutPanel.SetColumnSpan(this.filterOrderNumericUpDown, 2);
@@ -1914,7 +1921,7 @@ namespace SDRSharp
 			});
 			this.filterOrderNumericUpDown.Name = "filterOrderNumericUpDown";
 			this.filterOrderNumericUpDown.Size = new Size(108, 20);
-			this.filterOrderNumericUpDown.TabIndex = 14;
+			this.filterOrderNumericUpDown.TabIndex = 3;
 			this.filterOrderNumericUpDown.TextAlign = HorizontalAlignment.Right;
 			this.filterOrderNumericUpDown.ThousandsSeparator = true;
 			this.filterOrderNumericUpDown.Value = new decimal(new int[4]
@@ -1963,17 +1970,17 @@ namespace SDRSharp
 			this.filterTypeComboBox.FormattingEnabled = true;
 			this.filterTypeComboBox.Items.AddRange(new object[6]
 			{
-				"Hamming",
-				"Blackman",
-				"Blackman-Harris 4",
-				"Blackman-Harris 7",
-				"Hann-Poisson",
+				"汉明",
+				"布莱克曼",
+				"布莱克曼-哈里斯 4",
+				"布莱克曼-哈里斯 7",
+				"汉宁-泊松",
 				"Youssef"
 			});
 			this.filterTypeComboBox.Location = new Point(56, 133);
 			this.filterTypeComboBox.Name = "filterTypeComboBox";
 			this.filterTypeComboBox.Size = new Size(166, 21);
-			this.filterTypeComboBox.TabIndex = 10;
+			this.filterTypeComboBox.TabIndex = 1;
 			this.filterTypeComboBox.SelectedIndexChanged += this.filterTypeComboBox_SelectedIndexChanged;
 			this.label16.Anchor = AnchorStyles.Left;
 			this.label16.AutoSize = true;
@@ -1981,7 +1988,7 @@ namespace SDRSharp
 			this.label16.Name = "label16";
 			this.label16.Size = new Size(29, 13);
 			this.label16.TabIndex = 9;
-			this.label16.Text = "Filter";
+			this.label16.Text = "滤波器";
 			this.label16.TextAlign = ContentAlignment.MiddleLeft;
 			this.correctIQCheckBox.Anchor = AnchorStyles.Right;
 			this.correctIQCheckBox.AutoSize = true;
@@ -1990,8 +1997,8 @@ namespace SDRSharp
 			this.correctIQCheckBox.Name = "correctIQCheckBox";
 			this.correctIQCheckBox.RightToLeft = RightToLeft.Yes;
 			this.correctIQCheckBox.Size = new Size(74, 17);
-			this.correctIQCheckBox.TabIndex = 22;
-			this.correctIQCheckBox.Text = "Correct IQ";
+			this.correctIQCheckBox.TabIndex = 11;
+			this.correctIQCheckBox.Text = "IQ 校正";
 			this.correctIQCheckBox.UseVisualStyleBackColor = true;
 			this.correctIQCheckBox.CheckedChanged += this.autoCorrectIQCheckBox_CheckStateChanged;
 			this.snapFrequencyCheckBox.Anchor = AnchorStyles.Right;
@@ -2001,8 +2008,8 @@ namespace SDRSharp
 			this.snapFrequencyCheckBox.Name = "snapFrequencyCheckBox";
 			this.snapFrequencyCheckBox.RightToLeft = RightToLeft.Yes;
 			this.snapFrequencyCheckBox.Size = new Size(85, 17);
-			this.snapFrequencyCheckBox.TabIndex = 20;
-			this.snapFrequencyCheckBox.Text = "Snap to Grid";
+			this.snapFrequencyCheckBox.TabIndex = 12;
+			this.snapFrequencyCheckBox.Text = "对齐网格";
 			this.snapFrequencyCheckBox.UseVisualStyleBackColor = true;
 			this.snapFrequencyCheckBox.CheckedChanged += this.stepSizeComboBox_SelectedIndexChanged;
 			this.lockCarrierCheckBox.Anchor = AnchorStyles.Right;
@@ -2012,8 +2019,8 @@ namespace SDRSharp
 			this.lockCarrierCheckBox.Location = new Point(25, 298);
 			this.lockCarrierCheckBox.Name = "lockCarrierCheckBox";
 			this.lockCarrierCheckBox.Size = new Size(83, 17);
-			this.lockCarrierCheckBox.TabIndex = 33;
-			this.lockCarrierCheckBox.Text = "Lock Carrier";
+			this.lockCarrierCheckBox.TabIndex = 13;
+			this.lockCarrierCheckBox.Text = "锁定载波";
 			this.lockCarrierCheckBox.UseVisualStyleBackColor = true;
 			this.lockCarrierCheckBox.CheckedChanged += this.lockCarrierCheckBox_CheckedChanged;
 			this.fmStereoCheckBox.Anchor = AnchorStyles.Right;
@@ -2024,8 +2031,8 @@ namespace SDRSharp
 			this.fmStereoCheckBox.Name = "fmStereoCheckBox";
 			this.fmStereoCheckBox.RightToLeft = RightToLeft.Yes;
 			this.fmStereoCheckBox.Size = new Size(75, 17);
-			this.fmStereoCheckBox.TabIndex = 24;
-			this.fmStereoCheckBox.Text = "FM Stereo";
+			this.fmStereoCheckBox.TabIndex = 15;
+			this.fmStereoCheckBox.Text = "FM 立体声";
 			this.fmStereoCheckBox.UseVisualStyleBackColor = true;
 			this.fmStereoCheckBox.CheckedChanged += this.fmStereoCheckBox_CheckedChanged;
 			this.useAntiFadingCheckBox.Anchor = AnchorStyles.Right;
@@ -2035,8 +2042,8 @@ namespace SDRSharp
 			this.useAntiFadingCheckBox.Location = new Point(29, 321);
 			this.useAntiFadingCheckBox.Name = "useAntiFadingCheckBox";
 			this.useAntiFadingCheckBox.Size = new Size(79, 17);
-			this.useAntiFadingCheckBox.TabIndex = 34;
-			this.useAntiFadingCheckBox.Text = "Anti-Fading";
+			this.useAntiFadingCheckBox.TabIndex = 14;
+			this.useAntiFadingCheckBox.Text = "抗衰落";
 			this.useAntiFadingCheckBox.UseVisualStyleBackColor = true;
 			this.useAntiFadingCheckBox.CheckedChanged += this.useAntiFadingCheckBox_CheckedChanged;
 			this.audioCollapsiblePanel.AutoHeight = false;
@@ -2048,9 +2055,9 @@ namespace SDRSharp
 			this.audioCollapsiblePanel.Location = new Point(0, 417);
 			this.audioCollapsiblePanel.Name = "audioCollapsiblePanel";
 			this.audioCollapsiblePanel.NextPanel = this.agcCollapsiblePanel;
-			this.audioCollapsiblePanel.PanelTitle = "Audio";
+			this.audioCollapsiblePanel.PanelTitle = "音频";
 			this.audioCollapsiblePanel.Size = new Size(224, 160);
-			this.audioCollapsiblePanel.TabIndex = 1;
+			this.audioCollapsiblePanel.TabIndex = 2;
 			this.tableLayoutPanel1.ColumnCount = 2;
 			this.tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 			this.tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60f));
@@ -2081,7 +2088,7 @@ namespace SDRSharp
 			this.label13.Name = "label13";
 			this.label13.Size = new Size(60, 13);
 			this.label13.TabIndex = 28;
-			this.label13.Text = "Samplerate";
+			this.label13.Text = "采样率";
 			this.sampleRateComboBox.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.sampleRateComboBox.FormattingEnabled = true;
 			this.sampleRateComboBox.Items.AddRange(new object[14]
@@ -2104,14 +2111,14 @@ namespace SDRSharp
 			this.sampleRateComboBox.Location = new Point(92, 6);
 			this.sampleRateComboBox.Name = "sampleRateComboBox";
 			this.sampleRateComboBox.Size = new Size(129, 21);
-			this.sampleRateComboBox.TabIndex = 1;
+			this.sampleRateComboBox.TabIndex = 0;
 			this.label11.Anchor = AnchorStyles.Left;
 			this.label11.AutoSize = true;
 			this.label11.Location = new Point(3, 40);
 			this.label11.Name = "label11";
 			this.label11.Size = new Size(31, 13);
 			this.label11.TabIndex = 24;
-			this.label11.Text = "Input";
+			this.label11.Text = "输入";
 			this.inputDeviceComboBox.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.inputDeviceComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
 			this.inputDeviceComboBox.DropDownWidth = 300;
@@ -2119,14 +2126,14 @@ namespace SDRSharp
 			this.inputDeviceComboBox.Location = new Point(92, 36);
 			this.inputDeviceComboBox.Name = "inputDeviceComboBox";
 			this.inputDeviceComboBox.Size = new Size(129, 21);
-			this.inputDeviceComboBox.TabIndex = 2;
+			this.inputDeviceComboBox.TabIndex = 1;
 			this.label12.Anchor = AnchorStyles.Left;
 			this.label12.AutoSize = true;
 			this.label12.Location = new Point(3, 67);
 			this.label12.Name = "label12";
 			this.label12.Size = new Size(39, 13);
 			this.label12.TabIndex = 26;
-			this.label12.Text = "Output";
+			this.label12.Text = "输出";
 			this.outputDeviceComboBox.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.outputDeviceComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
 			this.outputDeviceComboBox.DropDownWidth = 300;
@@ -2134,7 +2141,7 @@ namespace SDRSharp
 			this.outputDeviceComboBox.Location = new Point(92, 63);
 			this.outputDeviceComboBox.Name = "outputDeviceComboBox";
 			this.outputDeviceComboBox.Size = new Size(129, 21);
-			this.outputDeviceComboBox.TabIndex = 3;
+			this.outputDeviceComboBox.TabIndex = 2;
 			this.latencyNumericUpDown.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.latencyNumericUpDown.Location = new Point(92, 90);
 			this.latencyNumericUpDown.Maximum = new decimal(new int[4]
@@ -2153,7 +2160,7 @@ namespace SDRSharp
 			});
 			this.latencyNumericUpDown.Name = "latencyNumericUpDown";
 			this.latencyNumericUpDown.Size = new Size(129, 20);
-			this.latencyNumericUpDown.TabIndex = 4;
+			this.latencyNumericUpDown.TabIndex = 3;
 			this.latencyNumericUpDown.TextAlign = HorizontalAlignment.Right;
 			this.latencyNumericUpDown.Value = new decimal(new int[4]
 			{
@@ -2168,14 +2175,14 @@ namespace SDRSharp
 			this.label6.Name = "label6";
 			this.label6.Size = new Size(67, 13);
 			this.label6.TabIndex = 30;
-			this.label6.Text = "Latency (ms)";
+			this.label6.Text = "延迟（毫秒）";
 			this.unityGainCheckBox.Anchor = AnchorStyles.Left;
 			this.unityGainCheckBox.AutoSize = true;
 			this.unityGainCheckBox.Location = new Point(3, 116);
 			this.unityGainCheckBox.Name = "unityGainCheckBox";
 			this.unityGainCheckBox.Size = new Size(75, 17);
-			this.unityGainCheckBox.TabIndex = 5;
-			this.unityGainCheckBox.Text = "Unity Gain";
+			this.unityGainCheckBox.TabIndex = 4;
+			this.unityGainCheckBox.Text = "单位增益";
 			this.unityGainCheckBox.UseVisualStyleBackColor = true;
 			this.unityGainCheckBox.CheckStateChanged += this.unityGainCheckBox_CheckStateChanged;
 			this.filterAudioCheckBox.Anchor = AnchorStyles.Left;
@@ -2183,8 +2190,8 @@ namespace SDRSharp
 			this.filterAudioCheckBox.Location = new Point(92, 116);
 			this.filterAudioCheckBox.Name = "filterAudioCheckBox";
 			this.filterAudioCheckBox.Size = new Size(78, 17);
-			this.filterAudioCheckBox.TabIndex = 6;
-			this.filterAudioCheckBox.Text = "Filter Audio";
+			this.filterAudioCheckBox.TabIndex = 5;
+			this.filterAudioCheckBox.Text = "音频滤波";
 			this.filterAudioCheckBox.UseVisualStyleBackColor = true;
 			this.filterAudioCheckBox.CheckedChanged += this.filterAudioCheckBox_CheckStateChanged;
 			this.agcCollapsiblePanel.AutoHeight = false;
@@ -2196,9 +2203,9 @@ namespace SDRSharp
 			this.agcCollapsiblePanel.Location = new Point(0, 577);
 			this.agcCollapsiblePanel.Name = "agcCollapsiblePanel";
 			this.agcCollapsiblePanel.NextPanel = this.fftCollapsiblePanel;
-			this.agcCollapsiblePanel.PanelTitle = "AGC";
+			this.agcCollapsiblePanel.PanelTitle = "自动增益";
 			this.agcCollapsiblePanel.Size = new Size(224, 130);
-			this.agcCollapsiblePanel.TabIndex = 2;
+			this.agcCollapsiblePanel.TabIndex = 3;
 			this.tableLayoutPanel2.ColumnCount = 2;
 			this.tableLayoutPanel2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 			this.tableLayoutPanel2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60f));
@@ -2227,7 +2234,7 @@ namespace SDRSharp
 			this.agcCheckBox.Name = "agcCheckBox";
 			this.agcCheckBox.Size = new Size(70, 17);
 			this.agcCheckBox.TabIndex = 0;
-			this.agcCheckBox.Text = "Use AGC";
+			this.agcCheckBox.Text = "启用自动增益";
 			this.agcCheckBox.UseVisualStyleBackColor = true;
 			this.agcCheckBox.CheckedChanged += this.agcCheckBox_CheckedChanged;
 			this.agcSlopeNumericUpDown.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
@@ -2257,7 +2264,7 @@ namespace SDRSharp
 			this.agcUseHangCheckBox.Name = "agcUseHangCheckBox";
 			this.agcUseHangCheckBox.Size = new Size(74, 17);
 			this.agcUseHangCheckBox.TabIndex = 1;
-			this.agcUseHangCheckBox.Text = "Use Hang";
+			this.agcUseHangCheckBox.Text = "启用保持";
 			this.agcUseHangCheckBox.UseVisualStyleBackColor = true;
 			this.agcUseHangCheckBox.CheckedChanged += this.agcUseHangCheckBox_CheckedChanged;
 			this.label22.Anchor = AnchorStyles.Left;
@@ -2266,14 +2273,14 @@ namespace SDRSharp
 			this.label22.Name = "label22";
 			this.label22.Size = new Size(56, 13);
 			this.label22.TabIndex = 13;
-			this.label22.Text = "Slope (dB)";
+			this.label22.Text = "斜率（分贝）";
 			this.label4.Anchor = AnchorStyles.Left;
 			this.label4.AutoSize = true;
 			this.label4.Location = new Point(3, 32);
 			this.label4.Name = "label4";
 			this.label4.Size = new Size(76, 13);
 			this.label4.TabIndex = 7;
-			this.label4.Text = "Threshold (dB)";
+			this.label4.Text = "阈值（分贝）";
 			this.agcDecayNumericUpDown.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.agcDecayNumericUpDown.Location = new Point(92, 57);
 			this.agcDecayNumericUpDown.Maximum = new decimal(new int[4]
@@ -2308,7 +2315,7 @@ namespace SDRSharp
 			this.label10.Name = "label10";
 			this.label10.Size = new Size(60, 13);
 			this.label10.TabIndex = 11;
-			this.label10.Text = "Decay (ms)";
+			this.label10.Text = "衰减（毫秒）";
 			this.agcThresholdNumericUpDown.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.agcThresholdNumericUpDown.Font = new Font("Microsoft Sans Serif", 10f, FontStyle.Bold, GraphicsUnit.Point, 0);
 			this.agcThresholdNumericUpDown.Location = new Point(92, 27);
@@ -2334,9 +2341,9 @@ namespace SDRSharp
 			this.fftCollapsiblePanel.Location = new Point(0, 707);
 			this.fftCollapsiblePanel.Name = "fftCollapsiblePanel";
 			this.fftCollapsiblePanel.NextPanel = null;
-			this.fftCollapsiblePanel.PanelTitle = "FFT Display";
+			this.fftCollapsiblePanel.PanelTitle = "频谱显示";
 			this.fftCollapsiblePanel.Size = new Size(224, 508);
-			this.fftCollapsiblePanel.TabIndex = 3;
+			this.fftCollapsiblePanel.TabIndex = 4;
 			this.tableLayoutPanel3.ColumnCount = 4;
 			this.tableLayoutPanel3.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 			this.tableLayoutPanel3.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 10f));
@@ -2376,17 +2383,17 @@ namespace SDRSharp
 			this.label7.Name = "label7";
 			this.label7.Size = new Size(30, 13);
 			this.label7.TabIndex = 12;
-			this.label7.Text = "View";
+			this.label7.Text = "视图";
 			this.viewComboBox.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.tableLayoutPanel3.SetColumnSpan(this.viewComboBox, 3);
 			this.viewComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
 			this.viewComboBox.FormattingEnabled = true;
 			this.viewComboBox.Items.AddRange(new object[4]
 			{
-				"Spectrum Analyzer",
-				"Waterfall",
-				"Both",
-				"None"
+				"频谱分析仪",
+				"瀑布图",
+				"两者",
+				"无"
 			});
 			this.viewComboBox.Location = new Point(92, 3);
 			this.viewComboBox.Name = "viewComboBox";
@@ -2399,19 +2406,19 @@ namespace SDRSharp
 			this.label8.Name = "label8";
 			this.label8.Size = new Size(46, 13);
 			this.label8.TabIndex = 14;
-			this.label8.Text = "Window";
+			this.label8.Text = "窗函数";
 			this.fftWindowComboBox.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.tableLayoutPanel3.SetColumnSpan(this.fftWindowComboBox, 3);
 			this.fftWindowComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
 			this.fftWindowComboBox.FormattingEnabled = true;
 			this.fftWindowComboBox.Items.AddRange(new object[7]
 			{
-				"None",
-				"Hamming",
-				"Blackman",
-				"Blackman-Harris 4",
-				"Blackman-Harris 7",
-				"Hann-Poisson",
+				"无",
+				"汉明",
+				"布莱克曼",
+				"布莱克曼-哈里斯 4",
+				"布莱克曼-哈里斯 7",
+				"汉宁-泊松",
 				"Youssef"
 			});
 			this.fftWindowComboBox.Location = new Point(92, 30);
@@ -2425,7 +2432,7 @@ namespace SDRSharp
 			this.label21.Name = "label21";
 			this.label21.Size = new Size(57, 13);
 			this.label21.TabIndex = 18;
-			this.label21.Text = "Resolution";
+			this.label21.Text = "分辨率";
 			this.fftResolutionComboBox.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.tableLayoutPanel3.SetColumnSpan(this.fftResolutionComboBox, 3);
 			this.fftResolutionComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -2458,9 +2465,9 @@ namespace SDRSharp
 			this.groupBox1.Location = new Point(3, 406);
 			this.groupBox1.Name = "groupBox1";
 			this.groupBox1.Size = new Size(218, 75);
-			this.groupBox1.TabIndex = 32;
+			this.groupBox1.TabIndex = 8;
 			this.groupBox1.TabStop = false;
-			this.groupBox1.Text = "Spectrum";
+			this.groupBox1.Text = "频谱";
 			this.tableLayoutPanel5.ColumnCount = 2;
 			this.tableLayoutPanel5.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 			this.tableLayoutPanel5.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60f));
@@ -2480,7 +2487,7 @@ namespace SDRSharp
 			this.label28.Name = "label28";
 			this.label28.Size = new Size(38, 13);
 			this.label28.TabIndex = 29;
-			this.label28.Text = "Speed";
+			this.label28.Text = "速度";
 			this.fftSpeedTrackBar.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.fftSpeedTrackBar.Location = new Point(87, 5);
 			this.fftSpeedTrackBar.Maximum = 100;
@@ -2488,7 +2495,7 @@ namespace SDRSharp
 			this.fftSpeedTrackBar.Name = "fftSpeedTrackBar";
 			this.fftSpeedTrackBar.RightToLeftLayout = true;
 			this.fftSpeedTrackBar.Size = new Size(122, 45);
-			this.fftSpeedTrackBar.TabIndex = 2;
+			this.fftSpeedTrackBar.TabIndex = 0;
 			this.fftSpeedTrackBar.TickFrequency = 10;
 			this.fftSpeedTrackBar.TickStyle = TickStyle.Both;
 			this.fftSpeedTrackBar.Value = 50;
@@ -2499,9 +2506,9 @@ namespace SDRSharp
 			this.smoothingGroupBox.Location = new Point(3, 163);
 			this.smoothingGroupBox.Name = "smoothingGroupBox";
 			this.smoothingGroupBox.Size = new Size(218, 237);
-			this.smoothingGroupBox.TabIndex = 31;
+			this.smoothingGroupBox.TabIndex = 7;
 			this.smoothingGroupBox.TabStop = false;
-			this.smoothingGroupBox.Text = "Smoothing";
+			this.smoothingGroupBox.Text = "平滑";
 			this.tableLayoutPanel4.ColumnCount = 2;
 			this.tableLayoutPanel4.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 			this.tableLayoutPanel4.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60f));
@@ -2529,13 +2536,13 @@ namespace SDRSharp
 			this.label23.Name = "label23";
 			this.label23.Size = new Size(48, 13);
 			this.label23.TabIndex = 23;
-			this.label23.Text = "S-Attack";
+			this.label23.Text = "频谱起音";
 			this.wDecayTrackBar.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.wDecayTrackBar.Location = new Point(87, 167);
 			this.wDecayTrackBar.Maximum = 50;
 			this.wDecayTrackBar.Name = "wDecayTrackBar";
 			this.wDecayTrackBar.Size = new Size(122, 45);
-			this.wDecayTrackBar.TabIndex = 8;
+			this.wDecayTrackBar.TabIndex = 3;
 			this.wDecayTrackBar.TickFrequency = 5;
 			this.wDecayTrackBar.TickStyle = TickStyle.Both;
 			this.wDecayTrackBar.ValueChanged += this.wDecayTrackBar_ValueChanged;
@@ -2544,7 +2551,7 @@ namespace SDRSharp
 			this.wAttackTrackBar.Maximum = 50;
 			this.wAttackTrackBar.Name = "wAttackTrackBar";
 			this.wAttackTrackBar.Size = new Size(122, 45);
-			this.wAttackTrackBar.TabIndex = 7;
+			this.wAttackTrackBar.TabIndex = 2;
 			this.wAttackTrackBar.TickFrequency = 5;
 			this.wAttackTrackBar.TickStyle = TickStyle.Both;
 			this.wAttackTrackBar.ValueChanged += this.wAttackTrackBar_ValueChanged;
@@ -2554,13 +2561,13 @@ namespace SDRSharp
 			this.label25.Name = "label25";
 			this.label25.Size = new Size(52, 13);
 			this.label25.TabIndex = 26;
-			this.label25.Text = "W-Decay";
+			this.label25.Text = "瀑布衰减";
 			this.sDecayTrackBar.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.sDecayTrackBar.Location = new Point(87, 58);
 			this.sDecayTrackBar.Maximum = 50;
 			this.sDecayTrackBar.Name = "sDecayTrackBar";
 			this.sDecayTrackBar.Size = new Size(122, 45);
-			this.sDecayTrackBar.TabIndex = 6;
+			this.sDecayTrackBar.TabIndex = 1;
 			this.sDecayTrackBar.TickFrequency = 5;
 			this.sDecayTrackBar.TickStyle = TickStyle.Both;
 			this.sDecayTrackBar.ValueChanged += this.sDecayTrackBar_ValueChanged;
@@ -2569,7 +2576,7 @@ namespace SDRSharp
 			this.sAttackTrackBar.Maximum = 50;
 			this.sAttackTrackBar.Name = "sAttackTrackBar";
 			this.sAttackTrackBar.Size = new Size(122, 45);
-			this.sAttackTrackBar.TabIndex = 5;
+			this.sAttackTrackBar.TabIndex = 0;
 			this.sAttackTrackBar.TickFrequency = 5;
 			this.sAttackTrackBar.TickStyle = TickStyle.Both;
 			this.sAttackTrackBar.ValueChanged += this.sAttackTrackBar_ValueChanged;
@@ -2579,21 +2586,21 @@ namespace SDRSharp
 			this.label24.Name = "label24";
 			this.label24.Size = new Size(48, 13);
 			this.label24.TabIndex = 24;
-			this.label24.Text = "S-Decay";
+			this.label24.Text = "频谱衰减";
 			this.label26.Anchor = AnchorStyles.Left;
 			this.label26.AutoSize = true;
 			this.label26.Location = new Point(3, 128);
 			this.label26.Name = "label26";
 			this.label26.Size = new Size(52, 13);
 			this.label26.TabIndex = 25;
-			this.label26.Text = "W-Attack";
+			this.label26.Text = "瀑布起音";
 			this.markPeaksCheckBox.Anchor = AnchorStyles.Right;
 			this.markPeaksCheckBox.AutoSize = true;
 			this.markPeaksCheckBox.Location = new Point(3, 140);
 			this.markPeaksCheckBox.Name = "markPeaksCheckBox";
 			this.markPeaksCheckBox.Size = new Size(83, 17);
-			this.markPeaksCheckBox.TabIndex = 23;
-			this.markPeaksCheckBox.Text = "Mark Peaks";
+			this.markPeaksCheckBox.TabIndex = 6;
+			this.markPeaksCheckBox.Text = "标记峰值";
 			this.markPeaksCheckBox.UseVisualStyleBackColor = true;
 			this.markPeaksCheckBox.CheckedChanged += this.markPeaksCheckBox_CheckedChanged;
 			this.useTimestampsCheckBox.Anchor = AnchorStyles.Left;
@@ -2602,8 +2609,8 @@ namespace SDRSharp
 			this.useTimestampsCheckBox.Location = new Point(3, 114);
 			this.useTimestampsCheckBox.Name = "useTimestampsCheckBox";
 			this.useTimestampsCheckBox.Size = new Size(90, 17);
-			this.useTimestampsCheckBox.TabIndex = 3;
-			this.useTimestampsCheckBox.Text = "Time Markers";
+			this.useTimestampsCheckBox.TabIndex = 4;
+			this.useTimestampsCheckBox.Text = "时间标记";
 			this.useTimestampsCheckBox.UseVisualStyleBackColor = true;
 			this.useTimestampsCheckBox.CheckedChanged += this.useTimestampCheckBox_CheckedChanged;
 			this.label14.Anchor = AnchorStyles.Right;
@@ -2612,13 +2619,13 @@ namespace SDRSharp
 			this.label14.Name = "label14";
 			this.label14.Size = new Size(47, 13);
 			this.label14.TabIndex = 16;
-			this.label14.Text = "Gradient";
+			this.label14.Text = "渐变";
 			this.gradientButton.Anchor = AnchorStyles.Right;
 			this.gradientButton.Location = new Point(197, 111);
 			this.gradientButton.Name = "gradientButton";
 			this.gradientButton.Size = new Size(24, 23);
-			this.gradientButton.TabIndex = 4;
-			this.gradientButton.Text = "...";
+			this.gradientButton.TabIndex = 5;
+			this.gradientButton.Text = "选择";
 			this.gradientButton.UseVisualStyleBackColor = true;
 			this.gradientButton.Click += this.gradientButton_Click;
 			this.label3.Anchor = AnchorStyles.Left;
@@ -2627,24 +2634,24 @@ namespace SDRSharp
 			this.label3.Name = "label3";
 			this.label3.Size = new Size(78, 13);
 			this.label3.TabIndex = 33;
-			this.label3.Text = "Spectrum Style";
+			this.label3.Text = "频谱样式";
 			this.spectrumStyleComboBox.Anchor = (AnchorStyles.Left | AnchorStyles.Right);
 			this.tableLayoutPanel3.SetColumnSpan(this.spectrumStyleComboBox, 3);
 			this.spectrumStyleComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
 			this.spectrumStyleComboBox.FormattingEnabled = true;
 			this.spectrumStyleComboBox.Items.AddRange(new object[6]
 			{
-				"Dots",
-				"Simple Curve",
-				"Solid Fill",
-				"Static Gradient",
-				"Dynamic Gradient",
-				"Min Max"
+				"点",
+				"简单曲线",
+				"实心填充",
+				"静态渐变",
+				"动态渐变",
+				"最大最小值"
 			});
 			this.spectrumStyleComboBox.Location = new Point(92, 84);
 			this.spectrumStyleComboBox.Name = "spectrumStyleComboBox";
 			this.spectrumStyleComboBox.Size = new Size(129, 21);
-			this.spectrumStyleComboBox.TabIndex = 34;
+			this.spectrumStyleComboBox.TabIndex = 3;
 			this.spectrumStyleComboBox.SelectedIndexChanged += this.spectrumStyleComboBox_SelectedIndexChanged;
 			this.fftOffsetTrackBar.Anchor = (AnchorStyles.Top | AnchorStyles.Bottom);
 			this.fftOffsetTrackBar.Location = new Point(3, 533);
@@ -2652,7 +2659,7 @@ namespace SDRSharp
 			this.fftOffsetTrackBar.Name = "fftOffsetTrackBar";
 			this.fftOffsetTrackBar.Orientation = Orientation.Vertical;
 			this.fftOffsetTrackBar.Size = new Size(45, 154);
-			this.fftOffsetTrackBar.TabIndex = 27;
+			this.fftOffsetTrackBar.TabIndex = 3;
 			this.fftOffsetTrackBar.TickStyle = TickStyle.Both;
 			this.fftOffsetTrackBar.Scroll += this.fftOffsetTrackBar_Scroll;
 			this.fftRangeTrackBar.Anchor = (AnchorStyles.Top | AnchorStyles.Bottom);
@@ -2663,7 +2670,7 @@ namespace SDRSharp
 			this.fftRangeTrackBar.Name = "fftRangeTrackBar";
 			this.fftRangeTrackBar.Orientation = Orientation.Vertical;
 			this.fftRangeTrackBar.Size = new Size(45, 151);
-			this.fftRangeTrackBar.TabIndex = 28;
+			this.fftRangeTrackBar.TabIndex = 2;
 			this.fftRangeTrackBar.TickStyle = TickStyle.Both;
 			this.fftRangeTrackBar.Value = 13;
 			this.fftRangeTrackBar.Scroll += this.fftRangeTrackBar_Scroll;
@@ -2673,7 +2680,7 @@ namespace SDRSharp
 			this.audioGainTrackBar.Minimum = 25;
 			this.audioGainTrackBar.Name = "audioGainTrackBar";
 			this.audioGainTrackBar.Size = new Size(143, 45);
-			this.audioGainTrackBar.TabIndex = 0;
+			this.audioGainTrackBar.TabIndex = 4;
 			this.audioGainTrackBar.TickFrequency = 5;
 			this.audioGainTrackBar.TickStyle = TickStyle.Both;
 			this.audioGainTrackBar.Value = 40;
@@ -2684,7 +2691,7 @@ namespace SDRSharp
 			this.label17.Name = "label17";
 			this.label17.Size = new Size(39, 13);
 			this.label17.TabIndex = 27;
-			this.label17.Text = "Range";
+			this.label17.Text = "范围";
 			this.label17.TextAlign = ContentAlignment.MiddleCenter;
 			this.scrollPanel.AutoScroll = true;
 			this.scrollPanel.Controls.Add(this.controlPanel);
@@ -2693,7 +2700,7 @@ namespace SDRSharp
 			this.scrollPanel.Margin = new Padding(3, 0, 3, 0);
 			this.scrollPanel.Name = "scrollPanel";
 			this.scrollPanel.Size = new Size(246, 690);
-			this.scrollPanel.TabIndex = 28;
+			this.scrollPanel.TabIndex = 1;
 			this.rightTableLayoutPanel.AutoSize = true;
 			this.rightTableLayoutPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
 			this.rightTableLayoutPanel.ColumnCount = 1;
@@ -2721,14 +2728,14 @@ namespace SDRSharp
 			this.rightTableLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 25f));
 			this.rightTableLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 20f));
 			this.rightTableLayoutPanel.Size = new Size(52, 690);
-			this.rightTableLayoutPanel.TabIndex = 33;
+			this.rightTableLayoutPanel.TabIndex = 2;
 			this.label2.Anchor = AnchorStyles.None;
 			this.label2.AutoSize = true;
 			this.label2.Location = new Point(8, 513);
 			this.label2.Name = "label2";
 			this.label2.Size = new Size(35, 13);
 			this.label2.TabIndex = 28;
-			this.label2.Text = "Offset";
+			this.label2.Text = "偏移";
 			this.label2.TextAlign = ContentAlignment.MiddleCenter;
 			this.centerPanel.BackColor = Color.Black;
 			this.centerPanel.Controls.Add(this.spectrumPanel);
@@ -2745,7 +2752,7 @@ namespace SDRSharp
 			this.centerPanel.Margin = new Padding(0);
 			this.centerPanel.Name = "centerPanel";
 			this.centerPanel.Size = new Size(666, 690);
-			this.centerPanel.TabIndex = 4;
+			this.centerPanel.TabIndex = 3;
 			this.spectrumPanel.Controls.Add(this.spectrumSplitter);
 			this.spectrumPanel.Controls.Add(this.waterfall);
 			this.spectrumPanel.Controls.Add(this.spectrumAnalyzer);
@@ -2932,7 +2939,7 @@ namespace SDRSharp
 			this.settingsTableLayoutPanel.RowCount = 1;
 			this.settingsTableLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 			this.settingsTableLayoutPanel.Size = new Size(964, 51);
-			this.settingsTableLayoutPanel.TabIndex = 33;
+			this.settingsTableLayoutPanel.TabIndex = 0;
 			this.playStopButton.Anchor = AnchorStyles.None;
 			this.playStopButton.FlatAppearance.BorderSize = 0;
 			this.playStopButton.FlatStyle = FlatStyle.Flat;
@@ -2940,7 +2947,7 @@ namespace SDRSharp
 			this.playStopButton.Location = new Point(39, 10);
 			this.playStopButton.Name = "playStopButton";
 			this.playStopButton.Size = new Size(30, 30);
-			this.playStopButton.TabIndex = 0;
+			this.playStopButton.TabIndex = 1;
 			this.playStopButton.Click += this.playStopButton_Click;
 			this.configureSourceButton.Anchor = AnchorStyles.None;
 			this.configureSourceButton.FlatAppearance.BorderSize = 0;
@@ -2949,7 +2956,7 @@ namespace SDRSharp
 			this.configureSourceButton.Location = new Point(75, 12);
 			this.configureSourceButton.Name = "configureSourceButton";
 			this.configureSourceButton.Size = new Size(30, 26);
-			this.configureSourceButton.TabIndex = 0;
+			this.configureSourceButton.TabIndex = 2;
 			this.configureSourceButton.UseVisualStyleBackColor = true;
 			this.configureSourceButton.Click += this.frontendGuiButton_Click;
 			this.toggleMenuButton.Anchor = AnchorStyles.None;
@@ -2968,7 +2975,7 @@ namespace SDRSharp
 			this.muteButton.Location = new Point(111, 10);
 			this.muteButton.Name = "muteButton";
 			this.muteButton.Size = new Size(30, 30);
-			this.muteButton.TabIndex = 1;
+			this.muteButton.TabIndex = 3;
 			this.muteButton.UseVisualStyleBackColor = true;
 			this.muteButton.Click += this.muteButton_Click;
 			this.vfoFrequencyEdit.Anchor = AnchorStyles.Left;
@@ -2981,7 +2988,7 @@ namespace SDRSharp
 			this.vfoFrequencyEdit.Name = "vfoFrequencyEdit";
 			this.vfoFrequencyEdit.Size = new Size(274, 25);
 			this.vfoFrequencyEdit.StepSize = 0;
-			this.vfoFrequencyEdit.TabIndex = 1;
+			this.vfoFrequencyEdit.TabIndex = 5;
 			this.vfoFrequencyEdit.FrequencyChanged += this.vfoFrequencyEdit_FrequencyChanged;
 			this.vfoFrequencyEdit.FrequencyChanging += this.vfoFrequencyEdit_FrequencyChanging;
 			this.tuningStyleButton.Anchor = AnchorStyles.Left;
@@ -2991,7 +2998,7 @@ namespace SDRSharp
 			this.tuningStyleButton.Location = new Point(576, 10);
 			this.tuningStyleButton.Name = "tuningStyleButton";
 			this.tuningStyleButton.Size = new Size(30, 30);
-			this.tuningStyleButton.TabIndex = 2;
+			this.tuningStyleButton.TabIndex = 6;
 			this.tuningStyleButton.Click += this.centerButton_Click;
 			this.logoPictureBox.Anchor = AnchorStyles.Right;
 			this.logoPictureBox.Cursor = Cursors.Hand;
@@ -3000,14 +3007,14 @@ namespace SDRSharp
 			this.logoPictureBox.Name = "logoPictureBox";
 			this.logoPictureBox.Size = new Size(119, 45);
 			this.logoPictureBox.SizeMode = PictureBoxSizeMode.Zoom;
-			this.logoPictureBox.TabIndex = 3;
+			this.logoPictureBox.TabIndex = 7;
 			this.logoPictureBox.TabStop = false;
 			this.logoPictureBox.Click += this.logoPictureBox_Click;
 			this.menuSpacerPanel.Dock = DockStyle.Left;
 			this.menuSpacerPanel.Location = new Point(256, 61);
 			this.menuSpacerPanel.Name = "menuSpacerPanel";
 			this.menuSpacerPanel.Size = new Size(3, 690);
-			this.menuSpacerPanel.TabIndex = 34;
+			this.menuSpacerPanel.TabIndex = 4;
 			base.AutoScaleDimensions = new SizeF(96f, 96f);
 			base.AutoScaleMode = AutoScaleMode.Dpi;
 			base.ClientSize = new Size(984, 761);
@@ -3087,6 +3094,65 @@ namespace SDRSharp
 			base.PerformLayout();
 		}
 
+		private AccessibilityAnnouncer _accessibilityAnnouncer;
+
+		// 频谱朗读：是否处于频谱区（F6 切换），以及虚拟光标当前所在频率（Hz）。
+		// 不移动真实焦点，因此不影响启动标题朗读、Tab 序与各控件的方向键行为。
+		private bool _spectrumReaderActive;
+
+		private long _spectrumCursorFrequency;
+
+		// 采样路径提示：只在正交/直采之间翻转时念一次。null 表示还没有基准值，
+		// 首次调频率不提示，避免一启动就多念一句。
+		private bool? _lastDirectSamplingState;
+
+		// 瀑布朗读：进入时冻结一份只读快照，F5 显式刷新。
+		private bool _waterfallReaderActive;
+
+		private WaterfallSnapshot _waterfallSnapshot;
+
+		private long _waterfallCursorFrequency;
+
+		private int _waterfallFrameIndex;
+
+		private DateTime _lastSpectrumLevelUpdate = DateTime.MinValue;
+
+		// 操作提示（"按哪个键"这类说明）本次运行只念一次，之后只念状态与数值。
+		// 已念过的提示记在这里；进程重启后自然清空，等于"每次进软件重新提示一遍"。
+		private readonly HashSet<string> _spokenHints = new HashSet<string>();
+
+		// 方向键触发的播报必须整体延后：读屏软件自己处理方向键时，会在语音开始约 250ms 处
+		// 把语音掐断，听感上等于"按了没反应"。取 300ms 留余量。依据见
+		// AccessibilityAnnouncer.AnnounceDelayed 的注释（P1.5 切位播报结论）。
+		private const int SpectrumKeyDelayMs = 300;
+
+		private const int WaterfallKeyDelayMs = 300;
+
+		private const int WaterfallTrendFrames = 8;
+
+		private const int WaterfallTrendDeadband = 12;
+
+		// 判断"这一格有没有信号"的门槛：比底噪高多少分贝。
+		// 8 分贝约为瀑布图上刚能看见一条线，25 分贝是广播级强信号。
+		private const float WeakSignalDb = 8f;
+
+		private const float StrongSignalDb = 25f;
+
+		// 全局按键过滤器：在焦点控件处理之前截获频谱区／瀑布区按键。
+		private MainForm.SpectrumKeyFilter _spectrumKeyFilter;
+
+		private DateTime _lastZdsrRetry = DateTime.MinValue;
+
+		// 启动焦点是否已经收回到窗体本身，避免每次激活都抢焦点。
+		private bool _initialFocusCleared;
+
+		// 启动即接收：让程序一打开就出声，读屏用户不必先摸到工具栏的"开始"按钮。
+		// 用一次性定时器延后执行，让窗口标题先念完，避免两段语音互相打断。
+		private System.Windows.Forms.Timer _autoStartTimer;
+
+		// 开流之后再等一会儿的"开好了"播报，用来确认这一段到底有没有信号。
+		private System.Windows.Forms.Timer _autoStartReportTimer;
+
 		public MainForm()
 		{
 			this._hookManager = new HookManager();
@@ -3096,6 +3162,1718 @@ namespace SDRSharp
 			this._sharpControlProxy = new SharpControlProxy(this);
 			this.InitializeComponent();
 			this.InitializeGUI();
+			this.InitializeAccessibility();
+		}
+
+		/// <summary>
+		/// P1-10：无障碍初始化。任何失败都静默降级，不弹框、不打断用户。
+		/// 播报走争渡通道，不可用时由 AccessibilityAnnouncer 自动回退标准无障碍事件。
+		/// </summary>
+		private void InitializeAccessibility()
+		{
+			this._accessibilityAnnouncer = new AccessibilityAnnouncer(this.vfoFrequencyEdit);
+			this.vfoFrequencyEdit.Announcer = this._accessibilityAnnouncer;
+			this.vfoFrequencyEdit.AccessibleName = "频率 " + this._accessibilityAnnouncer.FormatFrequency(this.vfoFrequencyEdit.Frequency);
+			this.vfoFrequencyEdit.AccessibleDescription = "上下光标调整数值，左右光标切换位，空格朗读，回车确认，Tab 移出";
+			// P1.5：把配置里的可访问角色与切位播报延迟注入频率控件。
+			// 只影响争渡如何对待方向键，不改变控件任何既有交互。
+			// 必须写全限定名：此处 FrequencyEdit 会被优先解析为命名空间（CS0234）。
+			SDRSharp.FrequencyEdit.FrequencyEdit.RoleOverride = this._accessibilityAnnouncer.RoleOverride;
+			SDRSharp.FrequencyEdit.FrequencyEdit.PositionDelayMs = this._accessibilityAnnouncer.PositionDelayMs;
+			// 短播报期间临时替换的角色，用来压掉读屏软件在名称后附加的角色名。
+			SDRSharp.FrequencyEdit.FrequencyEdit.ShortAnnounceRole = this._accessibilityAnnouncer.ShortAnnounceRole;
+			SDRSharp.FrequencyEdit.FrequencyEdit.DropRoleOnFocus = this._accessibilityAnnouncer.DropRoleOnFocus;
+			SDRSharp.FrequencyEdit.FrequencyEdit.FocusReadDescription = this._accessibilityAnnouncer.FocusReadDescription;
+			// 首次进入提示：本次运行内只念一次，之后 Tab 回来不再重复。
+			SDRSharp.FrequencyEdit.FrequencyEdit.FirstFocusHint = this._accessibilityAnnouncer.FirstFocusHint;
+			ZdsrSpeech.TryInitialize();
+			this.ApplyControlAccessibleNames();
+			this.ApplySpeechFrequencyResolution();
+			base.Activated += this.MainForm_Activated;
+		}
+
+		/// <summary>
+		/// 频率播报精度：固定念到小数点后一位，也就是 0.1 兆赫。
+		/// 用户明确要求不再跟随调谐步进——10 千赫步进下会念成 99点44、99点43，数字太长。
+		/// 只影响播报；VFO 实际频率、步进、对齐网格都不变。
+		/// </summary>
+		private void ApplySpeechFrequencyResolution()
+		{
+			if (this._accessibilityAnnouncer == null)
+			{
+				return;
+			}
+			this._accessibilityAnnouncer.FrequencyResolutionHz = 100000L;
+		}
+
+		/// <summary>
+		/// P2：集中给界面控件补中文可访问名称。
+		/// 只写 AccessibleName / AccessibleDescription，不改控件文字、尺寸与事件，布局零影响。
+		/// 三处状态型按钮（开始停止、静音、调谐方式）不在这里定名，由各自的刷新方法随状态设置。
+		/// 整体包在 try 里：任一控件缺失只跳过命名，不阻断启动——与 P1-10 的静默降级原则一致。
+		/// </summary>
+		private void ApplyControlAccessibleNames()
+		{
+			try
+			{
+				// 顶部工具栏（开始停止按钮只给初始名，播放状态变化时由 StartRadio / StopRadio 改写）
+				this.playStopButton.AccessibleName = "开始";
+				this.toggleMenuButton.AccessibleName = "菜单";
+				this.configureSourceButton.AccessibleName = "配置信号源";
+				// 音量滑块的名称与说明统一由 ConfigureSliderSpeech 设置（见文件末尾）。
+				// 左侧设置区
+				this.iqSourceComboBox.AccessibleName = "信号源";
+				this.sampleRateComboBox.AccessibleName = "采样率";
+				this.inputDeviceComboBox.AccessibleName = "输入设备";
+				this.outputDeviceComboBox.AccessibleName = "输出设备";
+				// 解调模式：界面保留国际通用缩写，朗读补中文
+				this.amRadioButton.AccessibleName = "AM 调幅";
+				this.nfmRadioButton.AccessibleName = "NFM 窄带调频";
+				this.lsbRadioButton.AccessibleName = "LSB 下边带";
+				this.usbRadioButton.AccessibleName = "USB 上边带";
+				this.wfmRadioButton.AccessibleName = "WFM 宽带调频";
+				this.dsbRadioButton.AccessibleName = "DSB 双边带";
+				this.cwRadioButton.AccessibleName = "CW 等幅报";
+				this.rawRadioButton.AccessibleName = "RAW 原始采样";
+				this.tableLayoutPanel7.AccessibleName = "解调模式";
+				// 滤波器与解调相关
+				this.filterTypeComboBox.AccessibleName = "滤波器类型";
+				this.filterBandwidthNumericUpDown.AccessibleName = "带宽";
+				this.filterOrderNumericUpDown.AccessibleName = "滤波器阶数";
+				this.useSquelchCheckBox.AccessibleName = "启用静噪";
+				this.squelchNumericUpDown.AccessibleName = "静噪阈值";
+				this.stepSizeComboBox.AccessibleName = "步进";
+				this.frequencyShiftCheckBox.AccessibleName = "频移开关";
+				this.frequencyShiftNumericUpDown.AccessibleName = "频移";
+				this.cwShiftNumericUpDown.AccessibleName = "CW 频移";
+				this.swapIQCheckBox.AccessibleName = "交换 I 和 Q";
+				this.correctIQCheckBox.AccessibleName = "IQ 校正";
+				this.snapFrequencyCheckBox.AccessibleName = "对齐网格";
+				this.lockCarrierCheckBox.AccessibleName = "锁定载波";
+				this.fmStereoCheckBox.AccessibleName = "FM 立体声";
+				this.useAntiFadingCheckBox.AccessibleName = "抗衰落";
+				// 音频与自动增益
+				this.latencyNumericUpDown.AccessibleName = "延迟，毫秒";
+				this.unityGainCheckBox.AccessibleName = "单位增益";
+				this.filterAudioCheckBox.AccessibleName = "音频滤波";
+				this.agcCheckBox.AccessibleName = "启用自动增益";
+				this.agcUseHangCheckBox.AccessibleName = "启用保持";
+				this.agcSlopeNumericUpDown.AccessibleName = "自动增益斜率，分贝";
+				this.agcThresholdNumericUpDown.AccessibleName = "自动增益阈值，分贝";
+				this.agcDecayNumericUpDown.AccessibleName = "自动增益衰减，毫秒";
+				// 频谱显示
+				this.viewComboBox.AccessibleName = "视图";
+				this.fftWindowComboBox.AccessibleName = "窗函数";
+				this.fftResolutionComboBox.AccessibleName = "分辨率";
+				this.markPeaksCheckBox.AccessibleName = "标记峰值";
+				this.useTimestampsCheckBox.AccessibleName = "时间标记";
+				this.gradientButton.AccessibleName = "选择渐变";
+				this.spectrumStyleComboBox.AccessibleName = "频谱样式";
+				// 图形区：纯显示，键盘没有任何操作（PanView 系控件没有按键处理）。
+				// 名称留空 + 角色 None 让它不被朗读，同时退出 Tab 序——否则 Tab 会
+				// 停在它上面念不出任何内容，变成两个"静音空白"的停留点。
+				this.spectrumAnalyzer.AccessibleName = string.Empty;
+				this.spectrumAnalyzer.AccessibleRole = AccessibleRole.None;
+				this.spectrumAnalyzer.TabStop = false;
+				this.waterfall.AccessibleName = string.Empty;
+				this.waterfall.AccessibleRole = AccessibleRole.None;
+				this.waterfall.TabStop = false;
+				this.spectrumPanel.AccessibleName = string.Empty;
+				this.spectrumPanel.AccessibleRole = AccessibleRole.None;
+				// 折叠面板的名称与角色由 CollapsiblePanel 自己算（名称带"已展开/已收起"），
+				// 这里不要再覆盖，否则会把状态后缀冲掉。
+				this.groupBox1.AccessibleName = "频谱";
+				this.smoothingGroupBox.AccessibleName = "平滑";
+				// 键盘开合折叠面板后播报状态；鼠标点击不经过这里，行为不变。
+				this.WireCollapsiblePanel(this.sourceCollapsiblePanel);
+				this.WireCollapsiblePanel(this.radioCollapsiblePanel);
+				this.WireCollapsiblePanel(this.audioCollapsiblePanel);
+				this.WireCollapsiblePanel(this.agcCollapsiblePanel);
+				this.WireCollapsiblePanel(this.fftCollapsiblePanel);
+				// 图标按钮默认只响应空格，不响应回车（回车只对窗体的默认按钮生效，
+				// 本窗体没有设 AcceptButton）。只有图标的按钮按回车毫无反应，
+				// 用户会以为按钮坏了，所以这里统一把回车补成"点击"。
+				this.WireEnterActivation();
+				// 解调模式单选按钮补回车选中：这些按钮原本只认空格，回车毫无反应。
+				this.WireModeRadioEnterActivation();
+				// 滑块的量程与单位：读屏默认只念裸刻度（"范围 滑块 5"），
+				// 无法判断是什么参数、5 代表多少。统一在这里补名称、说明与刻度换算。
+				this.ConfigureSliderSpeech();
+				this.WireSpectrumReader();
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		/// <summary>
+		/// 给 10 个滑块补"这是什么参数"。
+		///
+		/// 只写可访问名称，不注入换算、不加单位：读屏念"名称 滑块 数字"，例如"音量 滑块 50"。
+		/// 不改 Minimum/Maximum/Value/事件，滑块行为与保存的配置值完全不变。
+		/// 原始刻度的实际含义仅供维护参考：音量 25..60、对比度 -24..24、
+		/// 显示范围 1..15（写进 DisplayRange 时 ×10）、显示偏移（写进 DisplayOffset 时 ×10）。
+		/// </summary>
+		private void ConfigureSliderSpeech()
+		{
+			// 朗读统一为"名称 + 当前刻度数字"，不换算、不加单位（人工明确要求）。
+			// 例：音量 滑块 50。换算能力仍留在 A11yTrackBar 里，需要时在这里注入即可。
+			MainForm.SetSliderSpeech(this.audioGainTrackBar, "音量");
+			MainForm.SetSliderSpeech(this.fftSpeedTrackBar, "刷新速度");
+			MainForm.SetSliderSpeech(this.sAttackTrackBar, "频谱起音");
+			MainForm.SetSliderSpeech(this.sDecayTrackBar, "频谱衰减");
+			MainForm.SetSliderSpeech(this.wAttackTrackBar, "瀑布起音");
+			MainForm.SetSliderSpeech(this.wDecayTrackBar, "瀑布衰减");
+			MainForm.SetSliderSpeech(this.fftZoomTrackBar, "缩放");
+			MainForm.SetSliderSpeech(this.fftContrastTrackBar, "对比度");
+			MainForm.SetSliderSpeech(this.fftOffsetTrackBar, "显示偏移");
+			MainForm.SetSliderSpeech(this.fftRangeTrackBar, "显示范围");
+		}
+
+		/// <summary>
+		/// 单个滑块的朗读配置。control 为空时静默跳过。
+		///
+		/// 只写名称、清空说明：读屏念"名称 滑块 数字"就停，再跟一句量程说明会让每次 Tab 都拖得很长。
+		/// 不注入换算函数，可访问值就是 TrackBar 原生刻度，不做任何单位变换。
+		/// </summary>
+		private static void SetSliderSpeech(TrackBar control, string name)
+		{
+			if (control == null)
+			{
+				return;
+			}
+			control.AccessibleName = name;
+			control.AccessibleDescription = string.Empty;
+		}
+
+		/// <summary>
+		/// P3：频谱朗读。F6 进入后，方向键在频谱上移动虚拟光标，
+		/// 每次移动朗读"频率 + 强度"；空格把电台调到光标位置；Ctrl+P 念最强峰；Escape 退出。
+		///
+		/// 刻意不做成 Tab 停留点：频谱是纯绘图控件，进 Tab 序只会多一个念不出内容的停留点；
+		/// 也不用 Control.Focus() 抢焦点，所以启动标题朗读、既有 Tab 序全部原样不变。
+		/// </summary>
+		private void WireSpectrumReader()
+		{
+			base.KeyDown -= this.MainForm_KeyDown;
+			base.KeyDown += this.MainForm_KeyDown;
+			// 焦点停在频率框、滑块这类控件上时，方向键会被控件自己在 ProcessCmdKey
+			// 或 ProcessDialogKey 阶段吃掉，窗体根本收不到 KeyDown。消息过滤器工作在任何
+			// 控件之前，因此补一层，保证频谱区激活时方向键一定由这里处理。
+			if (this._spectrumKeyFilter == null)
+			{
+				this._spectrumKeyFilter = new MainForm.SpectrumKeyFilter(this);
+				Application.AddMessageFilter(this._spectrumKeyFilter);
+			}
+		}
+
+		/// <summary>
+		/// 频谱区／瀑布区按键过滤器。
+		/// 只在主窗体（或其子控件）持有焦点、且朗读区处于激活状态时接管方向键，
+		/// 其余按键一律放行，不影响频率框切位、滑块调值等既有行为。
+		/// </summary>
+		private sealed class SpectrumKeyFilter : IMessageFilter
+		{
+			private const int WmKeyDown = 0x0100;
+
+			private const int WmLeftButtonDown = 0x0201;
+
+			private const int WmRightButtonDown = 0x0204;
+
+			private const int WmMiddleButtonDown = 0x0207;
+
+			private readonly MainForm _owner;
+
+			internal SpectrumKeyFilter(MainForm owner)
+			{
+				this._owner = owner;
+			}
+
+			public bool PreFilterMessage(ref Message m)
+			{
+				// 鼠标按下说明用户改用鼠标了：退出朗读区，交给被点中的控件自己处理方向键。
+				// 不加这条会出现"频谱区激活时点了音量滑块，之后按左右键动的是频谱光标、滑块纹丝不动"。
+				// 只退出、不吞消息，点击照常生效。
+				if (m.Msg == SpectrumKeyFilter.WmLeftButtonDown || m.Msg == SpectrumKeyFilter.WmRightButtonDown || m.Msg == SpectrumKeyFilter.WmMiddleButtonDown)
+				{
+					if (Form.ActiveForm == this._owner)
+					{
+						if (this._owner._spectrumReaderActive)
+						{
+							this._owner.ExitSpectrumReader();
+						}
+						if (this._owner._waterfallReaderActive)
+						{
+							this._owner.ExitWaterfallReader();
+						}
+					}
+					return false;
+				}
+				if (m.Msg != SpectrumKeyFilter.WmKeyDown)
+				{
+					return false;
+				}
+				// 主窗体失活（例如打开了设备设置对话框）时不接管，避免抢子窗口的键。
+				if (Form.ActiveForm != this._owner || !this._owner.ContainsFocus)
+				{
+					return false;
+				}
+				Keys key = (Keys)(int)m.WParam & Keys.KeyCode;
+				bool ctrl = (Control.ModifierKeys & Keys.Control) == Keys.Control;
+				bool shift = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
+				bool alt = (Control.ModifierKeys & Keys.Alt) == Keys.Alt;
+				if (this._owner._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._owner._accessibilityAnnouncer.Diag("FILTER " + key.ToString() + " ctrl=" + (ctrl ? "1" : "0") + " shift=" + (shift ? "1" : "0") + " alt=" + (alt ? "1" : "0") + " spectrum=" + (this._owner._spectrumReaderActive ? "1" : "0") + " waterfall=" + (this._owner._waterfallReaderActive ? "1" : "0"));
+				}
+				if (this._owner.HandleGlobalNavigationShortcut(key, ctrl, shift, alt))
+				{
+					return true;
+				}
+				if (key == Keys.F1 && !ctrl)
+				{
+					this._owner.AnnounceShortcutHelp();
+					return true;
+				}
+				if (key == Keys.F2 && !ctrl)
+				{
+					this._owner.AnnounceStatusSummary();
+					return true;
+				}
+				if (key == Keys.F6 && !ctrl)
+				{
+					this._owner.ToggleSpectrumReader();
+					return true;
+				}
+				if (key == Keys.F7 && !ctrl)
+				{
+					this._owner.ToggleWaterfallReader();
+					return true;
+				}
+				if (this._owner._waterfallReaderActive)
+				{
+					bool waterfallHandled = true;
+					switch (key)
+					{
+						case Keys.F5:
+							if (ctrl)
+							{
+								waterfallHandled = false;
+							}
+							else
+							{
+								this._owner.RefreshWaterfallSnapshot();
+							}
+							break;
+						case Keys.Left:
+							this._owner.MoveWaterfallCursor(-1);
+							break;
+						case Keys.Right:
+							this._owner.MoveWaterfallCursor(1);
+							break;
+						case Keys.Up:
+							this._owner.MoveWaterfallFrame(-1);
+							break;
+						case Keys.Down:
+							this._owner.MoveWaterfallFrame(1);
+							break;
+						case Keys.Home:
+							this._owner.JumpWaterfallEdge(false);
+							break;
+						case Keys.End:
+							this._owner.JumpWaterfallEdge(true);
+							break;
+						case Keys.Space:
+							this._owner.TuneToWaterfallCursor();
+							break;
+						case Keys.Escape:
+							this._owner.ExitWaterfallReader();
+							break;
+						case Keys.Tab:
+							this._owner.ExitWaterfallReader();
+							waterfallHandled = false;
+							break;
+						default:
+							waterfallHandled = false;
+							break;
+					}
+					return waterfallHandled;
+				}
+				if (!this._owner._spectrumReaderActive)
+				{
+					return false;
+				}
+				bool handled = true;
+				switch (key)
+				{
+					case Keys.Left:
+						this._owner.MoveSpectrumCursor(-1);
+						break;
+					case Keys.Right:
+						this._owner.MoveSpectrumCursor(1);
+						break;
+					case Keys.Home:
+						this._owner.JumpSpectrumEdge(false);
+						break;
+					case Keys.End:
+						this._owner.JumpSpectrumEdge(true);
+						break;
+					case Keys.Space:
+						this._owner.TuneToSpectrumCursor();
+						break;
+					case Keys.Escape:
+						this._owner.ExitSpectrumReader();
+						break;
+					case Keys.P:
+						if (ctrl)
+						{
+							this._owner.AnnounceStrongestPeak();
+						}
+						else
+						{
+							handled = false;
+						}
+						break;
+					case Keys.Tab:
+						// 用户要切走，顺手退出频谱区，但不吞掉 Tab。
+						this._owner.ExitSpectrumReader();
+						handled = false;
+						break;
+					default:
+						handled = false;
+						break;
+				}
+				return handled;
+			}
+		}
+
+		private void MainForm_KeyDown(object sender, KeyEventArgs e)
+		{
+			// 诊断开关打开时记录按键，便于日后排查"某键没反应"这类问题。
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("KEY " + e.KeyCode.ToString() + " ctrl=" + (e.Control ? "1" : "0") + " shift=" + (e.Shift ? "1" : "0") + " alt=" + (e.Alt ? "1" : "0") + " spectrum=" + (this._spectrumReaderActive ? "1" : "0") + " waterfall=" + (this._waterfallReaderActive ? "1" : "0"));
+			}
+			if (this.HandleGlobalNavigationShortcut(e.KeyCode, e.Control, e.Shift, e.Alt))
+			{
+				e.Handled = true;
+				e.SuppressKeyPress = true;
+				return;
+			}
+			if (e.KeyCode == Keys.F6)
+			{
+				this.ToggleSpectrumReader();
+				e.Handled = true;
+				e.SuppressKeyPress = true;
+				return;
+			}
+			if (e.KeyCode == Keys.F7 && !e.Control)
+			{
+				this.ToggleWaterfallReader();
+				e.Handled = true;
+				e.SuppressKeyPress = true;
+				return;
+			}
+			if (this._waterfallReaderActive)
+			{
+				bool waterfallHandled = true;
+				switch (e.KeyCode)
+				{
+					case Keys.F5:
+						if (e.Control)
+						{
+							waterfallHandled = false;
+						}
+						else
+						{
+							this.RefreshWaterfallSnapshot();
+						}
+						break;
+					case Keys.Left:
+						this.MoveWaterfallCursor(-1);
+						break;
+					case Keys.Right:
+						this.MoveWaterfallCursor(1);
+						break;
+					case Keys.Up:
+						this.MoveWaterfallFrame(-1);
+						break;
+					case Keys.Down:
+						this.MoveWaterfallFrame(1);
+						break;
+					case Keys.Home:
+						this.JumpWaterfallEdge(false);
+						break;
+					case Keys.End:
+						this.JumpWaterfallEdge(true);
+						break;
+					case Keys.Space:
+						this.TuneToWaterfallCursor();
+						break;
+					case Keys.Tab:
+						this.ExitWaterfallReader();
+						waterfallHandled = false;
+						break;
+					case Keys.Escape:
+						this.ExitWaterfallReader();
+						break;
+					default:
+						waterfallHandled = false;
+						break;
+				}
+				if (waterfallHandled)
+				{
+					e.Handled = true;
+					e.SuppressKeyPress = true;
+				}
+				return;
+			}
+			if (!this._spectrumReaderActive)
+			{
+				return;
+			}
+			bool handled = true;
+			switch (e.KeyCode)
+			{
+				case Keys.Left:
+					this.MoveSpectrumCursor(-1);
+					break;
+				case Keys.Right:
+					this.MoveSpectrumCursor(1);
+					break;
+				case Keys.Home:
+					this.JumpSpectrumEdge(false);
+					break;
+				case Keys.End:
+					this.JumpSpectrumEdge(true);
+					break;
+				case Keys.Space:
+					this.TuneToSpectrumCursor();
+					break;
+				case Keys.Tab:
+					// 用户要切到别的控件，顺手退出频谱区，避免方向键一直被拦住。
+					this.ExitSpectrumReader();
+					handled = false;
+					break;
+				case Keys.Escape:
+					this.ExitSpectrumReader();
+					break;
+				case Keys.P:
+					if (e.Control)
+					{
+						this.AnnounceStrongestPeak();
+					}
+					else
+					{
+						handled = false;
+					}
+					break;
+				default:
+					handled = false;
+					break;
+			}
+			if (handled)
+			{
+				e.Handled = true;
+				e.SuppressKeyPress = true;
+			}
+		}
+
+		/// <summary>
+		/// 操作提示只念一次。key 相同的提示在本次运行内只返回一次文本，其余返回 null。
+		/// 用法固定：拼在状态播报后面（<c>text += OnceHint(...)</c>），不要单独播报。
+		/// F1 属于用户主动求帮助，不走这里，每次按都照念。
+		/// </summary>
+		private string OnceHint(string key, string hint)
+		{
+			if (!this._spokenHints.Add(key))
+			{
+				return null;
+			}
+			return hint;
+		}
+
+		/// <summary>
+		/// 全局频率、步进和音量快捷键。方向键只接受 Ctrl+Shift，F3/F4 只在无修饰键时生效，
+		/// 保留 Alt+F4 等系统组合。
+		/// </summary>
+		private bool HandleGlobalNavigationShortcut(Keys key, bool ctrl, bool shift, bool alt)
+		{
+			if (ctrl && shift && !alt)
+			{
+				switch (key)
+				{
+					case Keys.Up:
+						this.AdjustTunedFrequency(1);
+						return true;
+					case Keys.Down:
+						this.AdjustTunedFrequency(-1);
+						return true;
+					case Keys.Left:
+						this.AdjustFrequencyStep(-1);
+						return true;
+					case Keys.Right:
+						this.AdjustFrequencyStep(1);
+						return true;
+					case Keys.PageUp:
+						this.AdjustFrontendGain(1);
+						return true;
+					case Keys.PageDown:
+						this.AdjustFrontendGain(-1);
+						return true;
+					case Keys.A:
+						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
+						return true;
+					case Keys.N:
+						this.SwitchDemodulatorByKeyboard(this.nfmRadioButton);
+						return true;
+					case Keys.W:
+						this.SwitchDemodulatorByKeyboard(this.wfmRadioButton);
+						return true;
+					case Keys.L:
+						this.SwitchDemodulatorByKeyboard(this.lsbRadioButton);
+						return true;
+					case Keys.U:
+						this.SwitchDemodulatorByKeyboard(this.usbRadioButton);
+						return true;
+					case Keys.D:
+						this.SwitchDemodulatorByKeyboard(this.dsbRadioButton);
+						return true;
+					case Keys.C:
+						this.SwitchDemodulatorByKeyboard(this.cwRadioButton);
+						return true;
+					case Keys.R:
+						this.SwitchDemodulatorByKeyboard(this.rawRadioButton);
+						return true;
+				}
+			}
+			if (!ctrl && !shift && !alt)
+			{
+				if (key == Keys.F3)
+				{
+					this.AdjustVolumeForKeyboard(1);
+					return true;
+				}
+				if (key == Keys.F4)
+				{
+					this.AdjustVolumeForKeyboard(-1);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private void SwitchDemodulatorByKeyboard(RadioButton radioButton)
+		{
+			if (radioButton == null)
+			{
+				this._accessibilityAnnouncer.Announce("解调模式不可用", false);
+				return;
+			}
+			bool changed = !radioButton.Checked;
+			if (changed)
+			{
+				radioButton.Checked = true;
+			}
+			string name = radioButton.AccessibleName;
+			if (string.IsNullOrEmpty(name))
+			{
+				name = radioButton.Text;
+			}
+			this._accessibilityAnnouncer.Announce((changed ? "已切换到 " : "当前已是 ") + name, false);
+		}
+
+		private void AdjustTunedFrequency(int direction)
+		{
+			long step = (long)this._stepSize;
+			if (step <= 0L && this.stepSizeComboBox != null)
+			{
+				step = MainForm.ParseStepSize(this.stepSizeComboBox.Text);
+			}
+			if (step <= 0L)
+			{
+				step = 1000L;
+			}
+			long previous = this.vfoFrequencyEdit.Frequency;
+			long target = previous + (long)direction * step;
+			this.SetFrequency(target, false);
+			long current = this.vfoFrequencyEdit.Frequency;
+			string text;
+			if (current == previous)
+			{
+				text = "频率未变化，当前 " + this._accessibilityAnnouncer.FormatFrequency(current);
+			}
+			else
+			{
+				text = "已调到 " + this._accessibilityAnnouncer.FormatFrequency(current) + this.DescribeSamplingSwitchHint();
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT TUNE dir=" + direction + " step=" + step + " from=" + previous + " to=" + current);
+			}
+			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
+		}
+
+		private void AdjustFrequencyStep(int direction)
+		{
+			if (this.stepSizeComboBox == null || this.stepSizeComboBox.Items.Count == 0)
+			{
+				this._accessibilityAnnouncer.Announce("频率步进不可用", false);
+				return;
+			}
+			int previousIndex = this.stepSizeComboBox.SelectedIndex;
+			if (previousIndex < 0)
+			{
+				previousIndex = this.stepSizeComboBox.Items.IndexOf(this.stepSizeComboBox.Text);
+			}
+			if (previousIndex < 0)
+			{
+				previousIndex = 0;
+			}
+			int nextIndex = Math.Max(0, Math.Min(this.stepSizeComboBox.Items.Count - 1, previousIndex + direction));
+			if (nextIndex != this.stepSizeComboBox.SelectedIndex)
+			{
+				this.stepSizeComboBox.SelectedIndex = nextIndex;
+			}
+			int step = MainForm.ParseStepSize(this.stepSizeComboBox.Text);
+			string text = (step > 0) ? ("频率步进 " + MainForm.FormatBandwidth(step)) : ("频率步进 " + this.stepSizeComboBox.Text);
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT STEP dir=" + direction + " index=" + nextIndex + " step=" + step);
+			}
+			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
+		}
+
+		private void AdjustVolumeForKeyboard(int direction)
+		{
+			if (this.audioGainTrackBar == null)
+			{
+				this._accessibilityAnnouncer.Announce("音量不可用", false);
+				return;
+			}
+			if (this.unityGainCheckBox != null && this.unityGainCheckBox.Checked)
+			{
+				this._accessibilityAnnouncer.Announce("单位增益已开启，音量不可调", false);
+				return;
+			}
+			int next = Math.Max(this.audioGainTrackBar.Minimum, Math.Min(this.audioGainTrackBar.Maximum, this.audioGainTrackBar.Value + direction));
+			if (next != this.audioGainTrackBar.Value)
+			{
+				this.audioGainTrackBar.Value = next;
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT VOLUME dir=" + direction + " value=" + next);
+			}
+			this._accessibilityAnnouncer.Announce("音量 " + next, false);
+		}
+
+		private void AdjustFrontendGain(int direction)
+		{
+			IFrontendGainControl gainControl = this._frontendController as IFrontendGainControl;
+			if (gainControl == null)
+			{
+				this._accessibilityAnnouncer.Announce("当前设备不支持增益快捷键", false);
+				return;
+			}
+			int gainTenthsDb;
+			string failureReason;
+			if (!gainControl.TryAdjustGain(direction, out gainTenthsDb, out failureReason))
+			{
+				if (string.IsNullOrEmpty(failureReason))
+				{
+					failureReason = "当前状态不可调";
+				}
+				this._accessibilityAnnouncer.Announce("射频增益未调整，" + failureReason, false);
+				return;
+			}
+			string gainText = (gainTenthsDb / 10.0).ToString("0.#", CultureInfo.InvariantCulture);
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT GAIN dir=" + direction + " gain_db10=" + gainTenthsDb);
+			}
+			this._accessibilityAnnouncer.AnnounceDelayed("射频增益 " + gainText + " 分贝", MainForm.SpectrumKeyDelayMs);
+		}
+
+		private void ToggleSpectrumReader()
+		{
+			if (this._spectrumReaderActive)
+			{
+				this.ExitSpectrumReader();
+				return;
+			}
+			if (this.spectrumAnalyzer == null || this.spectrumAnalyzer.SpectrumBinCount <= 0)
+			{
+				this._accessibilityAnnouncer.Announce("频谱数据还没准备好，请稍后再试", false);
+				return;
+			}
+			if (this._waterfallReaderActive)
+			{
+				this.ExitWaterfallReader(false);
+			}
+			this._spectrumReaderActive = true;
+			long center = this.spectrumAnalyzer.DisplayCenterFrequency;
+			if (center <= 0L)
+			{
+				center = this.vfoFrequencyEdit.Frequency;
+			}
+			this._spectrumCursorFrequency = this.ClampSpectrumFrequency(center);
+			int signalCount = this.spectrumAnalyzer.GetSignalsAboveNoise(MainForm.WeakSignalDb, 0).Length;
+			// 中心频率只念到千赫（兆赫的 3 位小数）：频谱一格就有几十千赫，末几位小数没有信息量。
+			// 只影响这一句播报，_spectrumCursorFrequency 与空格调谐仍用未取整的原值。
+			long centerForSpeech = (this._spectrumCursorFrequency + 500L) / 1000L * 1000L;
+			string text = "频谱区，中心 " + this._accessibilityAnnouncer.FormatFrequency(centerForSpeech);
+			text += signalCount > 0 ? ("，范围内有 " + signalCount + " 个信号") : "，范围内没有明显信号";
+			string hint = this.OnceHint("spectrum-entry", "。左右键移动，Home 和 End 到两端，空格调到此处，Ctrl 加 P 列信号，F1 听快捷键，Escape 退出");
+			if (hint != null)
+			{
+				text += hint;
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		private void ExitSpectrumReader(bool announce = true)
+		{
+			if (!this._spectrumReaderActive)
+			{
+				return;
+			}
+			this._spectrumReaderActive = false;
+			if (announce)
+			{
+				this._accessibilityAnnouncer.Announce("已退出频谱区", false);
+			}
+		}
+
+		private void ToggleWaterfallReader()
+		{
+			if (this._waterfallReaderActive)
+			{
+				this.ExitWaterfallReader();
+				return;
+			}
+			WaterfallSnapshot snapshot;
+			string failure;
+			if (!this.TryCreateWaterfallSnapshot(out snapshot, out failure))
+			{
+				this._accessibilityAnnouncer.Announce(failure, false);
+				return;
+			}
+			if (this._spectrumReaderActive)
+			{
+				this.ExitSpectrumReader(false);
+			}
+			this._waterfallSnapshot = snapshot;
+			this._waterfallReaderActive = true;
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("WATERFALL ENTER rows=" + snapshot.RowsAvailable + " columns=" + snapshot.Columns + " center=" + snapshot.DisplayCenterFrequencyHz + " interval=" + snapshot.FrameIntervalMs);
+			}
+			long center = snapshot.DisplayCenterFrequencyHz;
+			if (center <= 0L)
+			{
+				center = this.vfoFrequencyEdit.Frequency;
+			}
+			this._waterfallCursorFrequency = this.ClampWaterfallFrequency(center);
+			this._waterfallFrameIndex = 0;
+			long centerForSpeech = (this._waterfallCursorFrequency + 500L) / 1000L * 1000L;
+			string text = "瀑布区，中心频率 " + this._accessibilityAnnouncer.FormatFrequency(centerForSpeech);
+			text += "，显示带宽 " + MainForm.FormatBandwidth(snapshot.DisplayedBandwidthHz);
+			text += "，当前在最新帧";
+			if (this._streamControl == null || !this._streamControl.IsPlaying)
+			{
+				text += "，接收已停止，正在读取最后快照";
+			}
+			string hint = this.OnceHint("waterfall-entry", "。左右键选择频率，上下键回看时间，Home 和 End 到频率两端，F5 刷新快照，空格调谐，F1 听快捷键，Escape 退出");
+			if (hint != null)
+			{
+				text += hint;
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		private bool TryCreateWaterfallSnapshot(out WaterfallSnapshot snapshot, out string failure)
+		{
+			snapshot = null;
+			if (this.waterfall == null || this.spectrumPanel == null || !this.spectrumPanel.Visible || !this.waterfall.Visible)
+			{
+				failure = "瀑布图当前未显示，请把视图设为瀑布图或两者";
+				return false;
+			}
+			int frameIntervalMs = (this._waterfallTimer == null) ? 100 : this._waterfallTimer.Interval;
+			if (!this.waterfall.TryCreateSnapshot(Math.Max(1, frameIntervalMs), out snapshot))
+			{
+				failure = "瀑布数据还没准备好，请稍后再试";
+				return false;
+			}
+			if (snapshot.DisplayedBandwidthHz <= 0 || !snapshot.HasMeaningfulData())
+			{
+				snapshot = null;
+				failure = (this._streamControl != null && this._streamControl.IsPlaying) ? "瀑布空白，设备可能无信号" : "瀑布暂无数据，请先开始接收";
+				return false;
+			}
+			failure = null;
+			return true;
+		}
+
+		private void ExitWaterfallReader(bool announce = true)
+		{
+			if (!this._waterfallReaderActive)
+			{
+				return;
+			}
+			this._waterfallReaderActive = false;
+			this._waterfallSnapshot = null;
+			this._waterfallFrameIndex = 0;
+			if (announce)
+			{
+				this._accessibilityAnnouncer.Announce("已退出瀑布区", false);
+			}
+		}
+
+		private void RefreshWaterfallSnapshot()
+		{
+			if (!this._waterfallReaderActive)
+			{
+				return;
+			}
+			WaterfallSnapshot refreshed;
+			string failure;
+			if (!this.TryCreateWaterfallSnapshot(out refreshed, out failure))
+			{
+				this._accessibilityAnnouncer.Announce("瀑布快照刷新失败，" + failure, false);
+				return;
+			}
+			this._waterfallSnapshot = refreshed;
+			this._waterfallCursorFrequency = this.ClampWaterfallFrequency(this._waterfallCursorFrequency);
+			if (this._waterfallFrameIndex >= refreshed.RowsAvailable)
+			{
+				this._waterfallFrameIndex = refreshed.RowsAvailable - 1;
+			}
+			string text = "瀑布快照已刷新，有效 " + refreshed.RowsAvailable + " 帧";
+			text += "，约 " + MainForm.FormatWaterfallDuration(refreshed.GetApproximateDurationSeconds());
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		private void MoveWaterfallCursor(int direction)
+		{
+			if (!this._waterfallReaderActive || this._waterfallSnapshot == null)
+			{
+				return;
+			}
+			long step = (long)this.waterfall.StepSize;
+			if (step <= 0L)
+			{
+				step = 1000L;
+			}
+			this._waterfallCursorFrequency = this.ClampWaterfallFrequency(this._waterfallCursorFrequency + (long)direction * step);
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("WATERFALL MOVE dir=" + direction + " step=" + step + " freq=" + this._waterfallCursorFrequency + " frame=" + this._waterfallFrameIndex);
+			}
+			this.AnnounceWaterfallCursor(MainForm.WaterfallKeyDelayMs);
+		}
+
+		private void JumpWaterfallEdge(bool toRight)
+		{
+			if (!this._waterfallReaderActive || this._waterfallSnapshot == null)
+			{
+				return;
+			}
+			this._waterfallCursorFrequency = toRight ? this._waterfallSnapshot.RightFrequencyHz : this._waterfallSnapshot.LeftFrequencyHz;
+			this.AnnounceWaterfallCursor(0);
+		}
+
+		private long ClampWaterfallFrequency(long frequency)
+		{
+			if (this._waterfallSnapshot == null)
+			{
+				return frequency;
+			}
+			if (frequency < this._waterfallSnapshot.LeftFrequencyHz)
+			{
+				return this._waterfallSnapshot.LeftFrequencyHz;
+			}
+			if (frequency > this._waterfallSnapshot.RightFrequencyHz)
+			{
+				return this._waterfallSnapshot.RightFrequencyHz;
+			}
+			return frequency;
+		}
+
+		private void MoveWaterfallFrame(int direction)
+		{
+			if (!this._waterfallReaderActive || this._waterfallSnapshot == null)
+			{
+				return;
+			}
+			int next = this._waterfallFrameIndex + direction;
+			if (next < 0)
+			{
+				this._accessibilityAnnouncer.Announce("已是最新帧", false);
+				return;
+			}
+			if (next >= this._waterfallSnapshot.RowsAvailable)
+			{
+				this._accessibilityAnnouncer.Announce("已到最早帧", false);
+				return;
+			}
+			this._waterfallFrameIndex = next;
+			this.AnnounceWaterfallFrame();
+		}
+
+		private void AnnounceWaterfallCursor(int delayMs)
+		{
+			if (!this._waterfallReaderActive || this._waterfallSnapshot == null)
+			{
+				return;
+			}
+			string text = this._accessibilityAnnouncer.FormatFrequency(this._waterfallCursorFrequency);
+			if (this._waterfallFrameIndex > 0)
+			{
+				text += "，第 " + (this._waterfallFrameIndex + 1) + " 帧";
+				string age = this.FormatWaterfallAge(this._waterfallFrameIndex);
+				if (age != null)
+				{
+					text += "，" + age;
+				}
+			}
+			string trend = this.DescribeWaterfallTrend(this._waterfallSnapshot.FindColumn(this._waterfallCursorFrequency));
+			if (trend != null)
+			{
+				text += "，" + trend;
+			}
+			if (delayMs > 0)
+			{
+				this._accessibilityAnnouncer.AnnounceDelayed(text, delayMs);
+			}
+			else
+			{
+				this._accessibilityAnnouncer.Announce(text, false);
+			}
+		}
+
+		private void AnnounceWaterfallFrame()
+		{
+			if (!this._waterfallReaderActive || this._waterfallSnapshot == null)
+			{
+				return;
+			}
+			string text = "第 " + (this._waterfallFrameIndex + 1) + " 帧";
+			if (this._waterfallFrameIndex == 0)
+			{
+				text += "，最新";
+			}
+			else
+			{
+				string age = this.FormatWaterfallAge(this._waterfallFrameIndex);
+				if (age != null)
+				{
+					text += "，" + age;
+				}
+			}
+			text += "，" + this._accessibilityAnnouncer.FormatFrequency(this._waterfallCursorFrequency);
+			string trend = this.DescribeWaterfallTrend(this._waterfallSnapshot.FindColumn(this._waterfallCursorFrequency));
+			if (trend != null)
+			{
+				text += "，" + trend;
+			}
+			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.WaterfallKeyDelayMs);
+		}
+
+		private string DescribeWaterfallTrend(int column)
+		{
+			if (this._waterfallSnapshot == null)
+			{
+				return null;
+			}
+			int remaining = this._waterfallSnapshot.RowsAvailable - this._waterfallFrameIndex;
+			int count = Math.Min(MainForm.WaterfallTrendFrames, remaining);
+			if (count < 4)
+			{
+				return "变化数据不足";
+			}
+			int middle = count / 2;
+			double newerTotal = 0.0;
+			int newerCount = 0;
+			for (int i = 0; i < middle; i++)
+			{
+				int index = this._waterfallSnapshot.GetIntensityIndex(this._waterfallFrameIndex + i, column);
+				if (index >= 0)
+				{
+					newerTotal += index;
+					newerCount++;
+				}
+			}
+			double olderTotal = 0.0;
+			int olderCount = 0;
+			for (int i = middle; i < count; i++)
+			{
+				int index = this._waterfallSnapshot.GetIntensityIndex(this._waterfallFrameIndex + i, column);
+				if (index >= 0)
+				{
+					olderTotal += index;
+					olderCount++;
+				}
+			}
+			if (newerCount == 0 || olderCount == 0)
+			{
+				return "变化数据不足";
+			}
+			double difference = newerTotal / (double)newerCount - olderTotal / (double)olderCount;
+			if (difference >= (double)MainForm.WaterfallTrendDeadband)
+			{
+				return "最近 " + count + " 帧变亮";
+			}
+			if (difference <= (double)(-MainForm.WaterfallTrendDeadband))
+			{
+				return "最近 " + count + " 帧变暗";
+			}
+			return "最近 " + count + " 帧稳定";
+		}
+
+		private string FormatWaterfallAge(int frameIndex)
+		{
+			if (this._waterfallSnapshot == null || frameIndex <= 0)
+			{
+				return null;
+			}
+			double seconds = this._waterfallSnapshot.GetApproximateAgeSeconds(frameIndex);
+			if (seconds < 0.95)
+			{
+				return null;
+			}
+			if (seconds < 10.0)
+			{
+				return "约 " + seconds.ToString("0.0", CultureInfo.InvariantCulture) + " 秒前";
+			}
+			return "约 " + Math.Round(seconds).ToString(CultureInfo.InvariantCulture) + " 秒前";
+		}
+
+		private static string FormatWaterfallDuration(double seconds)
+		{
+			if (seconds < 10.0)
+			{
+				return seconds.ToString("0.0", CultureInfo.InvariantCulture) + " 秒";
+			}
+			return Math.Round(seconds).ToString(CultureInfo.InvariantCulture) + " 秒";
+		}
+
+		private void TuneToWaterfallCursor()
+		{
+			long frequency = this._waterfallCursorFrequency;
+			this.vfoFrequencyEdit.Frequency = frequency;
+			if (this.vfoFrequencyEdit.Frequency != frequency)
+			{
+				this._accessibilityAnnouncer.Announce("这个频率超出了设备可调范围", false);
+				return;
+			}
+			this._accessibilityAnnouncer.Announce("已调到 " + this._accessibilityAnnouncer.FormatFrequency(frequency) + this.DescribeSamplingSwitchHint(), false);
+		}
+
+		private void MoveSpectrumCursor(int direction)
+		{
+			long step = (long)this.spectrumAnalyzer.StepSize;
+			if (step <= 0L)
+			{
+				step = 1000L;
+			}
+			this._spectrumCursorFrequency = this.ClampSpectrumFrequency(this._spectrumCursorFrequency + (long)direction * step);
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("MOVE dir=" + direction + " step=" + step + " freq=" + this._spectrumCursorFrequency);
+			}
+			this.AnnounceSpectrumCursor(MainForm.SpectrumKeyDelayMs);
+		}
+
+		private void JumpSpectrumEdge(bool toRight)
+		{
+			int bins = this.spectrumAnalyzer.SpectrumBinCount;
+			if (bins <= 0)
+			{
+				return;
+			}
+			this._spectrumCursorFrequency = this.spectrumAnalyzer.GetFrequencyAtBin(toRight ? (bins - 1) : 0);
+			this.AnnounceSpectrumCursor(0);
+		}
+
+		private long ClampSpectrumFrequency(long frequency)
+		{
+			int bins = this.spectrumAnalyzer.SpectrumBinCount;
+			if (bins <= 0)
+			{
+				return frequency;
+			}
+			long left = this.spectrumAnalyzer.GetFrequencyAtBin(0);
+			long right = this.spectrumAnalyzer.GetFrequencyAtBin(bins - 1);
+			if (frequency < left)
+			{
+				return left;
+			}
+			if (frequency > right)
+			{
+				return right;
+			}
+			return frequency;
+		}
+
+		private void AnnounceSpectrumCursor(int delayMs)
+		{
+			int bins = this.spectrumAnalyzer.SpectrumBinCount;
+			if (bins <= 0)
+			{
+				this._accessibilityAnnouncer.Announce("频谱数据还没准备好", false);
+				return;
+			}
+			long left = this.spectrumAnalyzer.GetFrequencyAtBin(0);
+			long bandwidth = (long)this.spectrumAnalyzer.DisplayedBandwidth;
+			int bin = 0;
+			if (bandwidth > 0L)
+			{
+				bin = (int)((this._spectrumCursorFrequency - left) * (long)bins / bandwidth);
+			}
+			if (bin < 0)
+			{
+				bin = 0;
+			}
+			if (bin >= bins)
+			{
+				bin = bins - 1;
+			}
+			string text = this._accessibilityAnnouncer.FormatFrequency(this._spectrumCursorFrequency);
+			float level = this.spectrumAnalyzer.GetLevelInDb(bin);
+			if (!float.IsNaN(level))
+			{
+				string verdict = this.DescribeLevel(level);
+				if (verdict != null)
+				{
+					text += "，" + verdict;
+				}
+				text += "，" + MainForm.FormatDecibels(level);
+			}
+			if (delayMs > 0)
+			{
+				// 方向键：延后送出，避开读屏软件对方向键的即时处理把语音掐断。
+				this._accessibilityAnnouncer.AnnounceDelayed(text, delayMs);
+			}
+			else
+			{
+				this._accessibilityAnnouncer.Announce(text, false);
+			}
+		}
+
+		private void AnnounceStrongestPeak()
+		{
+			int bins = this.spectrumAnalyzer.SpectrumBinCount;
+			if (bins <= 0)
+			{
+				this._accessibilityAnnouncer.Announce("频谱数据还没准备好", false);
+				return;
+			}
+			int[] signals = this.spectrumAnalyzer.GetSignalsAboveNoise(MainForm.WeakSignalDb, 0);
+			if (signals == null || signals.Length == 0)
+			{
+				// 区分"真的没电台"和"设备根本没在输出"，两种情况处理方式完全不同。
+				float span = this.spectrumAnalyzer.GetSpectrumSpanInDb();
+				if (!float.IsNaN(span) && span < 2f)
+				{
+					this._accessibilityAnnouncer.Announce("频谱空白，设备无信号", false);
+				}
+				else
+				{
+					this._accessibilityAnnouncer.Announce("没有明显信号", false);
+				}
+				return;
+			}
+			int count = signals.Length;
+			// 只念频率。这里列出的都已经过门限，再补"强信号 / 分贝"是重复信息，
+			// 具体强度留给左右键逐点去听，列信号只回答"有没有、在哪"。
+			string text = count > 9 ? "9 个以上信号，最强 " : (count + " 个信号，最强 ");
+			text += this._accessibilityAnnouncer.FormatFrequency(this.spectrumAnalyzer.GetFrequencyAtBin(signals[0]));
+			if (count > 1)
+			{
+				text += "，其次 " + this._accessibilityAnnouncer.FormatFrequency(this.spectrumAnalyzer.GetFrequencyAtBin(signals[1]));
+			}
+			this._spectrumCursorFrequency = this.ClampSpectrumFrequency(this.spectrumAnalyzer.GetFrequencyAtBin(signals[0]));
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		private void TuneToSpectrumCursor()
+		{
+			long frequency = this._spectrumCursorFrequency;
+			this.vfoFrequencyEdit.Frequency = frequency;
+			if (this.vfoFrequencyEdit.Frequency != frequency)
+			{
+				this._accessibilityAnnouncer.Announce("这个频率超出了设备可调范围", false);
+				return;
+			}
+			this._accessibilityAnnouncer.Announce("已调到 " + this._accessibilityAnnouncer.FormatFrequency(frequency) + this.DescribeSamplingSwitchHint(), false);
+		}
+
+		/// <summary>按当前底噪判断该点位是底噪还是有信号，返回朗读用的短词。数据无效返回 null。</summary>
+		private string DescribeLevel(float levelDb)
+		{
+			if (float.IsNaN(levelDb) || this.spectrumAnalyzer == null)
+			{
+				return null;
+			}
+			float noiseDb = this.spectrumAnalyzer.GetNoiseFloorInDb();
+			if (float.IsNaN(noiseDb))
+			{
+				return null;
+			}
+			float difference = levelDb - noiseDb;
+			if (difference >= MainForm.StrongSignalDb)
+			{
+				return "强信号";
+			}
+			if (difference >= MainForm.WeakSignalDb)
+			{
+				return "有信号";
+			}
+			return "底噪";
+		}
+
+		/// <summary>
+		/// F2：把当前关键设置合成一句。盲人看不到界面，改过几项之后没法"扫一眼"确认，
+		/// 只能靠这个随时把状态读出来。只念状态，不念操作方法（操作方法在 F1）。
+		/// </summary>
+		private void AnnounceStatusSummary()
+		{
+			StringBuilder stringBuilder = new StringBuilder();
+			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequency(this.vfoFrequencyEdit.Frequency));
+			string demodulator = this.DescribeDemodulator();
+			if (demodulator != null)
+			{
+				stringBuilder.Append("，").Append(demodulator);
+			}
+			int bandwidth = (this._vfo != null) ? this._vfo.Bandwidth : (int)this.filterBandwidthNumericUpDown.Value;
+			stringBuilder.Append("，带宽 ").Append(MainForm.FormatBandwidth(bandwidth));
+			string samplingMode = this.DescribeSamplingMode();
+			if (samplingMode != null)
+			{
+				stringBuilder.Append("，").Append(samplingMode);
+			}
+			bool playing = this._streamControl != null && this._streamControl.IsPlaying;
+			if (!playing)
+			{
+				// 停止状态只说到「已停止」为止：信号强度、采样率、FFT、静噪都是流在跑才有意义的东西，
+				// 停下来还念一遍只是噪音。之前这里会拼成「已停止，信号 状态未知，接收已停止」。
+				stringBuilder.Append("，已停止");
+				this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+				return;
+			}
+			stringBuilder.Append("，正在接收，信号").Append(this.DescribeCurrentSignalStatus());
+			double sampleRate = this.GetInputSampleRateForStatus();
+			if (sampleRate > 0.0)
+			{
+				stringBuilder.Append("，采样率 ").Append(MainForm.FormatSampleRate(sampleRate));
+			}
+			int fftResolution = this.FFTResolution;
+			if (fftResolution <= 0 && this.fftResolutionComboBox != null && this.fftResolutionComboBox.SelectedItem != null)
+			{
+				int.TryParse(this.fftResolutionComboBox.SelectedItem.ToString(), out fftResolution);
+			}
+			if (fftResolution > 0)
+			{
+				stringBuilder.Append("，FFT ").Append(fftResolution).Append(" 点");
+			}
+			stringBuilder.Append("，调谐方式 ").Append(this.DescribeTuningStyle());
+			if (this.SquelchEnabled)
+			{
+				stringBuilder.Append("，静噪开，当前").Append(this.IsSquelchOpen ? "有声" : "无声");
+			}
+			else
+			{
+				stringBuilder.Append("，静噪关闭");
+			}
+			if (this._vfo != null && this._vfo.Muted)
+			{
+				stringBuilder.Append("，已静音");
+			}
+			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+		}
+
+		private string DescribeCurrentSignalStatus()
+		{
+			// 每个分支只说自己，不再统一前缀「状态未知」——那句话不提供任何信息。
+			if (this._streamControl == null || !this._streamControl.IsPlaying)
+			{
+				return "接收已停止";
+			}
+			if (this.spectrumAnalyzer == null || !this.spectrumAnalyzer.Visible || this.spectrumPanel == null || !this.spectrumPanel.Visible)
+			{
+				return "频谱未显示";
+			}
+			if ((DateTime.Now - this._lastSpectrumLevelUpdate).TotalMilliseconds > 1000.0)
+			{
+				return "数据未就绪";
+			}
+			int bins = this.spectrumAnalyzer.SpectrumBinCount;
+			if (bins <= 0)
+			{
+				return "数据未就绪";
+			}
+			int bandwidth = this.spectrumAnalyzer.DisplayedBandwidth;
+			if (bandwidth <= 0)
+			{
+				return "显示范围无效";
+			}
+			long left = this.spectrumAnalyzer.GetFrequencyAtBin(0);
+			long right = this.spectrumAnalyzer.GetFrequencyAtBin(bins - 1);
+			long frequency = this.vfoFrequencyEdit.Frequency;
+			if (frequency < left || frequency > right)
+			{
+				return "不在显示范围内";
+			}
+			int bin = (int)((frequency - left) * (long)bins / (long)bandwidth);
+			if (bin < 0)
+			{
+				bin = 0;
+			}
+			else if (bin >= bins)
+			{
+				bin = bins - 1;
+			}
+			float level = this.spectrumAnalyzer.GetLevelInDb(bin);
+			if (float.IsNaN(level))
+			{
+				return "读数无效";
+			}
+			float span = this.spectrumAnalyzer.GetSpectrumSpanInDb();
+			if (!float.IsNaN(span) && span < 2f)
+			{
+				return "频谱空白";
+			}
+			string verdict = this.DescribeLevel(level);
+			if (verdict == null)
+			{
+				return "读数无效";
+			}
+			return verdict + "，" + MainForm.FormatDecibels(level);
+		}
+
+		private double GetInputSampleRateForStatus()
+		{
+			if (this._streamControl != null && this._streamControl.SampleRate > 0.0)
+			{
+				return this._streamControl.SampleRate;
+			}
+			IIQStreamController iqStreamController = this._frontendController as IIQStreamController;
+			if (iqStreamController != null && iqStreamController.Samplerate > 0.0)
+			{
+				return iqStreamController.Samplerate;
+			}
+			if (this.SourceIsSoundCard && this.sampleRateComboBox != null)
+			{
+				string text = this.sampleRateComboBox.Text;
+				if (!string.IsNullOrEmpty(text))
+				{
+					int space = text.IndexOf(' ');
+					if (space > 0)
+					{
+						text = text.Substring(0, space);
+					}
+					double sampleRate;
+					if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out sampleRate))
+					{
+						return sampleRate;
+					}
+				}
+			}
+			return 0.0;
+		}
+
+		private string DescribeTuningStyle()
+		{
+			switch (this._tuningStyle)
+			{
+				case TuningStyle.Free:
+					return "自由调谐";
+				case TuningStyle.Sticky:
+					return "粘滞调谐";
+				case TuningStyle.Center:
+					return "居中调谐";
+				default:
+					return "未知";
+			}
+		}
+
+		private static string FormatSampleRate(double sampleRate)
+		{
+			if (sampleRate >= 1000000.0)
+			{
+				return (sampleRate / 1000000.0).ToString("0.###", CultureInfo.InvariantCulture) + " 兆样本每秒";
+			}
+			if (sampleRate >= 1000.0)
+			{
+				return (sampleRate / 1000.0).ToString("0.###", CultureInfo.InvariantCulture) + " 千样本每秒";
+			}
+			return Math.Round(sampleRate).ToString(CultureInfo.InvariantCulture) + " 样本每秒";
+		}
+
+		/// <summary>当前解调模式，取已选中的模式按钮的名字（"NFM 窄带调频"这种）。没选中返回 null。</summary>
+		private string DescribeDemodulator()
+		{
+			RadioButton[] buttons = new RadioButton[]
+			{
+				this.wfmRadioButton,
+				this.nfmRadioButton,
+				this.amRadioButton,
+				this.usbRadioButton,
+				this.lsbRadioButton,
+				this.dsbRadioButton,
+				this.cwRadioButton,
+				this.rawRadioButton
+			};
+			for (int i = 0; i < buttons.Length; i++)
+			{
+				if (buttons[i] != null && buttons[i].Checked)
+				{
+					string accessibleName = buttons[i].AccessibleName;
+					return string.IsNullOrEmpty(accessibleName) ? buttons[i].Text : accessibleName;
+				}
+			}
+			return null;
+		}
+
+		/// <summary>
+		/// 当前 RTL-SDR 走的是哪条采样路径：正交采样（调谐器工作，24 兆赫以上）还是
+		/// 直接采样（调谐器旁路，24 兆赫以下）。
+		/// 盲人看不到设备面板里的下拉框，调低频率之后不知道现在到底切没切过去，
+		/// 也不知道为什么射频增益忽然调不动了，所以状态播报里带一句。
+		/// 非 RTL-SDR 信号源返回 null——别的设备没有这个概念，不该多念。
+		/// </summary>
+		private string DescribeSamplingMode()
+		{
+			if (this.iqSourceComboBox == null || this.iqSourceComboBox.SelectedItem == null)
+			{
+				return null;
+			}
+			if (this.iqSourceComboBox.SelectedItem.ToString().IndexOf("RTL", StringComparison.OrdinalIgnoreCase) < 0)
+			{
+				return null;
+			}
+			int num = Utils.GetIntSetting("rtl.samplingMode", 0);
+			bool flag;
+			if (num == 1 || num == 2)
+			{
+				flag = true;
+			}
+			else if (num == 3)
+			{
+				flag = this.vfoFrequencyEdit.Frequency < MainForm.RtlDirectSamplingThresholdHz;
+			}
+			else
+			{
+				flag = false;
+			}
+			return flag ? "直接采样" : "正交采样";
+		}
+
+		/// <summary>
+		/// 只在采样路径真的翻转时给一句提示。每次调频率都念"正交采样"太啰嗦，
+		/// 用户需要的只是"刚才那一下切过去了"这个信号。没有翻转返回 null。
+		/// </summary>
+		private string DescribeSamplingSwitchHint()
+		{
+			string text = this.DescribeSamplingMode();
+			if (text == null)
+			{
+				this._lastDirectSamplingState = null;
+				return null;
+			}
+			bool flag = text == "直接采样";
+			bool? lastDirectSamplingState = this._lastDirectSamplingState;
+			this._lastDirectSamplingState = flag;
+			if (lastDirectSamplingState.HasValue && lastDirectSamplingState.Value != flag)
+			{
+				return flag ? "，已切到直接采样，短波和中波可以收" : "，已切回正交采样";
+			}
+			return null;
+		}
+
+		/// <summary>带宽按千赫念，不足 1 千赫按赫兹念——"带宽 10000"这种没有单位的数字听不懂。</summary>
+		private static string FormatBandwidth(int hertz)
+		{
+			if (hertz < 1000)
+			{
+				return hertz + " 赫兹";
+			}
+			double num = (double)hertz / 1000.0;
+			if (Math.Abs(num - Math.Round(num)) < 0.05)
+			{
+				return ((int)Math.Round(num)) + " 千赫";
+			}
+			return num.ToString("0.0", CultureInfo.InvariantCulture) + " 千赫";
+		}
+
+		/// <summary>F1：把可用快捷键整体念一遍。盲人没法"看菜单发现"按键，只能靠这个。</summary>
+		private void AnnounceShortcutHelp()
+		{
+			string text;
+			if (this._waterfallReaderActive)
+			{
+				text = "瀑布区快捷键。左右键沿频率移动，上下键回看时间，上键更新、下键更早。";
+				text += "Home 和 End 到频率两端，F5 刷新快照，空格把电台调到当前频率。";
+				text += "F1 听这段帮助，Escape 退出；按 Tab 离开时也会自动退出瀑布区。";
+			}
+			else if (this._spectrumReaderActive)
+			{
+				text = "快捷键。F1 听这段帮助，F2 汇报当前设置，F6 进入或退出频谱区。";
+				text += "在频谱区里：左右键按当前步进移动光标，Home 和 End 到显示范围两端，";
+				text += "空格把电台调到光标所在频率，Ctrl 加 P 列出当前范围的信号，Escape 退出。";
+				text += "按 Tab 离开时也会自动退出频谱区，其他界面保持原有操作。";
+			}
+			else
+			{
+				text = "快捷键。F1 听这段帮助，F2 汇报当前设置，F6 进入或退出频谱区，F7 进入或退出瀑布区。";
+				text += "进入对应区域后可按 F1 听该区域的详细操作。";
+			}
+			text += "全局频率快捷键：Ctrl 加 Shift 加上下键调谐频率，Ctrl 加 Shift 加左右键调整频率步进。";
+			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
+			text += "F3 增大音量，F4 减小音量。";
+			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		/// <summary>把分贝值念成"负六十八 分贝"这种形式，避免读屏把负号念成"杠"。</summary>
+		private static string FormatDecibels(float level)
+		{
+			int value = (int)Math.Round((double)level);
+			if (value < 0)
+			{
+				return "负" + (-value) + " 分贝";
+			}
+			return value + " 分贝";
+		}
+
+		/// <summary>
+		/// 让图标按钮同时响应回车：回车与空格发出同一次 Click，不会重复触发。
+		/// 只在按下回车时手动点击一次，空格仍走 WinForms 原有路径，未改动任何既有行为。
+		/// </summary>
+		private void WireEnterActivation()
+		{
+			Button[] buttons = new Button[]
+			{
+				this.toggleMenuButton,
+				this.playStopButton,
+				this.configureSourceButton,
+				this.muteButton,
+				this.tuningStyleButton
+			};
+			for (int i = 0; i < buttons.Length; i++)
+			{
+				if (buttons[i] != null)
+				{
+					buttons[i].KeyDown += this.IconButton_KeyDown;
+				}
+			}
+		}
+
+		private void IconButton_KeyDown(object sender, KeyEventArgs e)
+		{
+			if (e.KeyCode != Keys.Enter)
+			{
+				return;
+			}
+			Button button = sender as Button;
+			e.Handled = true;
+			e.SuppressKeyPress = true;
+			if (button != null)
+			{
+				button.PerformClick();
+			}
+		}
+
+		/// <summary>
+		/// 解调模式单选按钮补一个"回车选中"。这些按钮原生只认空格：Tab 停在 WFM 上按回车
+		/// 什么都不发生，而读屏念的又是按钮名，很容易以为已经切过去了。空格行为保持原样。
+		/// </summary>
+		private void WireModeRadioEnterActivation()
+		{
+			RadioButton[] buttons = new RadioButton[]
+			{
+				this.wfmRadioButton,
+				this.nfmRadioButton,
+				this.amRadioButton,
+				this.usbRadioButton,
+				this.lsbRadioButton,
+				this.dsbRadioButton,
+				this.cwRadioButton,
+				this.rawRadioButton
+			};
+			for (int i = 0; i < buttons.Length; i++)
+			{
+				if (buttons[i] != null)
+				{
+					buttons[i].KeyDown += this.ModeRadioButton_KeyDown;
+				}
+			}
+		}
+
+		private void ModeRadioButton_KeyDown(object sender, KeyEventArgs e)
+		{
+			if (e.KeyCode != Keys.Enter)
+			{
+				return;
+			}
+			RadioButton radioButton = sender as RadioButton;
+			if (radioButton == null)
+			{
+				return;
+			}
+			e.Handled = true;
+			e.SuppressKeyPress = true;
+			radioButton.Checked = true;
+		}
+
+		/// <summary>
+		/// 挂上折叠面板的状态变更通知。只处理键盘开合，鼠标点击不触发播报。
+		/// </summary>
+		private void WireCollapsiblePanel(SDRSharp.CollapsiblePanel.CollapsiblePanel panel)
+		{
+			if (panel == null)
+			{
+				return;
+			}
+			panel.PanelStateChanged += this.CollapsiblePanel_PanelStateChanged;
+		}
+
+		private void CollapsiblePanel_PanelStateChanged(object sender, EventArgs e)
+		{
+			SDRSharp.CollapsiblePanel.CollapsiblePanel collapsiblePanel = sender as SDRSharp.CollapsiblePanel.CollapsiblePanel;
+			if (collapsiblePanel == null || this._accessibilityAnnouncer == null)
+			{
+				return;
+			}
+			this._accessibilityAnnouncer.Announce(collapsiblePanel.IsCollapsed ? "已收起" : "已展开", false);
+		}
+
+		/// <summary>
+		/// 争渡通道失效后的重试时机：先开 SDR# 后开争渡、或争渡重启时自动恢复。
+		/// 限流 10 秒一次，避免频繁探测。
+		/// </summary>
+		private void MainForm_Activated(object sender, EventArgs e)
+		{
+			// 首次激活再收一次焦点：初始控件的赋值可能发生在 OnShown 之后。
+			// 放在 ZdsrSpeech 判断之前，争渡可用时同样要执行。
+			if (!this._initialFocusCleared)
+			{
+				this._initialFocusCleared = true;
+				this.ClearInitialFocus();
+			}
+			if (ZdsrSpeech.IsAvailable)
+			{
+				return;
+			}
+			if ((DateTime.Now - this._lastZdsrRetry).TotalSeconds < 10.0)
+			{
+				return;
+			}
+			this._lastZdsrRetry = DateTime.Now;
+			ZdsrSpeech.ResetAndRetry();
+			ZdsrSpeech.TryInitialize();
 		}
 
 		private unsafe void InitializeGUI()
@@ -3287,14 +5065,14 @@ namespace SDRSharp
 			this.ResetFrequency(Utils.GetLongSetting("centerFrequency", this._centerFrequency));
 			long longSetting = Utils.GetLongSetting("vfo", this._centerFrequency);
 			this.vfoFrequencyEdit.Frequency = longSetting;
-			this._tooltip.SetToolTip(this.playStopButton, "Start");
-			this._tooltip.SetToolTip(this.logoPictureBox, "Visit our website and check our high performance radios!");
+			this._tooltip.SetToolTip(this.playStopButton, "开始");
+			this._tooltip.SetToolTip(this.logoPictureBox, "访问官方网站，了解我们的高性能收音机");
 			this.UpdateTuningStyle();
 			bool visible = !Utils.GetBooleanSetting("menuIsHidden");
 			this.scrollPanel.Visible = visible;
 			this.menuSpacerPanel.Visible = visible;
 			this.rightTableLayoutPanel.Visible = visible;
-			this._tooltip.SetToolTip(this.toggleMenuButton, "Menu");
+			this._tooltip.SetToolTip(this.toggleMenuButton, "菜单");
 			this._initializing = false;
 		}
 
@@ -3341,6 +5119,129 @@ namespace SDRSharp
 			this.scrollPanel.VerticalScroll.Value = Utils.GetIntSetting("menuPosition", 0);
 		}
 
+		/// <summary>
+		/// 启动时只朗读窗口标题：把初始焦点停到静音的图形区，而不是停在窗体本身。
+		/// 为什么不停窗体：焦点落在窗体上时读屏会再念一遍"窗口标题 + 客户端"，
+		/// 实测就是标题被念两遍的那第二遍。
+		/// 为什么选瀑布图：它名称留空、角色 None（见 ApplyControlAccessibleNames），
+		/// 焦点落上去没有内容可念；它又是 Tab 序的第一个可聚焦控件，
+		/// 停在这里再按 Tab，顺序和原版完全一致，不会跳过前面的控件。
+		/// OnShown 与首次 Activated 各调一次：初始焦点的赋值时机在 WinForms 里
+		/// 不保证早于 OnShown，两处都兜住，第二次之后靠 _initialFocusCleared 停手。
+		/// </summary>
+		private void ClearInitialFocus()
+		{
+			try
+			{
+				if (this.waterfall != null && this.waterfall.Visible)
+				{
+					this.waterfall.Focus();
+				}
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		protected override void OnShown(EventArgs e)
+		{
+			base.OnShown(e);
+			this.ClearInitialFocus();
+			this.ScheduleAutoStart();
+		}
+
+		/// <summary>
+		/// 启动即接收：窗口显示后延时 1.2 秒自动开始，让标题播报先说完。
+		/// 关掉的办法是把配置里的 A11y.AutoStart 改成 False。
+		/// 失败时只播报，不弹消息框——对读屏用户来说，弹窗会把焦点抢走、更难受；
+		/// 一句"设备打开失败"已经足够让他知道该去查设备占用。
+		/// </summary>
+		private void ScheduleAutoStart()
+		{
+			if (this._autoStartTimer != null)
+			{
+				return;
+			}
+			this._autoStartTimer = new System.Windows.Forms.Timer();
+			this._autoStartTimer.Interval = 1200;
+			this._autoStartTimer.Tick += this.AutoStartTimer_Tick;
+			this._autoStartTimer.Start();
+		}
+
+		private void AutoStartTimer_Tick(object sender, EventArgs e)
+		{
+			this._autoStartTimer.Stop();
+			this._autoStartTimer.Tick -= this.AutoStartTimer_Tick;
+			this._autoStartTimer.Dispose();
+			this._autoStartTimer = null;
+			if (this._terminated)
+			{
+				return;
+			}
+			if (!Utils.GetBooleanSetting("A11y.AutoStart", true))
+			{
+				return;
+			}
+			if (this._streamControl == null || this._streamControl.IsPlaying)
+			{
+				return;
+			}
+			try
+			{
+				this.StartRadio();
+			}
+			catch (Exception)
+			{
+				try
+				{
+					this.StopRadio();
+				}
+				catch (Exception)
+				{
+				}
+				this._accessibilityAnnouncer.Announce("设备打开失败，可能被其他程序占用", false);
+				return;
+			}
+			this.ScheduleAutoStartReport();
+		}
+
+		/// <summary>
+		/// 开完流再等 1.5 秒，等频谱攒出几帧，然后报一次"开好了 + 这一段有没有信号"。
+		/// 为什么不立刻报：刚启流时频谱数组还是空的，报信号数会永远是 0。
+		/// </summary>
+		private void ScheduleAutoStartReport()
+		{
+			this._autoStartReportTimer = new System.Windows.Forms.Timer();
+			this._autoStartReportTimer.Interval = 1500;
+			this._autoStartReportTimer.Tick += this.AutoStartReportTimer_Tick;
+			this._autoStartReportTimer.Start();
+		}
+
+		private void AutoStartReportTimer_Tick(object sender, EventArgs e)
+		{
+			this._autoStartReportTimer.Stop();
+			this._autoStartReportTimer.Tick -= this.AutoStartReportTimer_Tick;
+			this._autoStartReportTimer.Dispose();
+			this._autoStartReportTimer = null;
+			if (this._terminated)
+			{
+				return;
+			}
+			string text = "已开始接收";
+			try
+			{
+				if (this.spectrumAnalyzer != null && this.spectrumAnalyzer.SpectrumBinCount > 0)
+				{
+					int count = this.spectrumAnalyzer.GetSignalsAboveNoise(MainForm.WeakSignalDb, 0).Length;
+					text += count > 0 ? ("，范围内有 " + count + " 个信号") : "，当前范围没有明显信号";
+				}
+			}
+			catch (Exception)
+			{
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
 		private bool IsFrontEndTypeLoaded(string fqtn)
 		{
 			fqtn = fqtn.Replace(" ", string.Empty);
@@ -3385,7 +5286,7 @@ namespace SDRSharp
 					catch (ApplicationException ex)
 					{
 						this.StopRadio();
-						MessageBox.Show(this, ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+						MessageBox.Show(this, ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Hand);
 					}
 					finally
 					{
@@ -3490,6 +5391,12 @@ namespace SDRSharp
 			this.scrollPanel.Visible = !this.scrollPanel.Visible;
 			this.menuSpacerPanel.Visible = this.scrollPanel.Visible;
 			this.rightTableLayoutPanel.Visible = this.scrollPanel.Visible;
+			// 键盘与鼠标共用同一个入口。切换后必须给一次听觉反馈，否则盲人用户
+			// 无法判断这次按键有没有生效——设置区在屏幕左侧，看不见。
+			if (this._accessibilityAnnouncer != null)
+			{
+				this._accessibilityAnnouncer.Announce(this.scrollPanel.Visible ? "菜单已显示" : "菜单已隐藏", false);
+			}
 		}
 
 		private unsafe void ProcessBuffer(Complex* iqBuffer, float* audioBuffer, int length)
@@ -3644,6 +5551,7 @@ namespace SDRSharp
 				this._fftResolutionLock.AcquireReaderLock(300000);
 				this.spectrumAnalyzer.Render(this._fftDisplayPtr, this._fftDisplaySize);
 				this._fftResolutionLock.ReleaseReaderLock();
+				this._lastSpectrumLevelUpdate = DateTime.Now;
 			}
 		}
 
@@ -3726,8 +5634,10 @@ namespace SDRSharp
 
 		private void iqSourceComboBox_SelectedIndexChanged(object sender, EventArgs e)
 		{
-			this.sourceCollapsiblePanel.PanelTitle = "Source: " + this.iqSourceComboBox.SelectedItem;
-			this.Text = MainForm._baseTitle + " - " + this.iqSourceComboBox.SelectedItem;
+			this.sourceCollapsiblePanel.PanelTitle = "信号源：" + this.iqSourceComboBox.SelectedItem;
+			// 窗口标题只留"SDR# v版本号"。原先还拼了" - <信号源名>"，读屏在窗口激活时
+			// 会把整串念完，尾巴对用户没有增量信息（信号源名已在左侧"信号源"面板标题上）。
+			this.Text = MainForm._baseTitle;
 			if (this._streamControl.IsPlaying)
 			{
 				this.StopRadio();
@@ -3740,7 +5650,7 @@ namespace SDRSharp
 			{
 				if (this.SourceIsWaveFile && !this._initializing)
 				{
-					MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+					MessageBox.Show(ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Hand);
 				}
 			}
 			this.NotifyPropertyChanged("SourceName");
@@ -3761,7 +5671,7 @@ namespace SDRSharp
 			{
 				this.SelectWaveFile();
 			}
-			this._tooltip.SetToolTip(this.configureSourceButton, "Select File");
+			this._tooltip.SetToolTip(this.configureSourceButton, "选择文件");
 			this.configureSourceButton.Enabled = true;
 			this.sampleRateComboBox.Enabled = false;
 			this.inputDeviceComboBox.Enabled = false;
@@ -3886,7 +5796,7 @@ namespace SDRSharp
 				this._tuningStyle = TuningStyle.Free;
 				this.UpdateTuningStyle();
 			}
-			this._tooltip.SetToolTip(this.configureSourceButton, "Configure Source");
+			this._tooltip.SetToolTip(this.configureSourceButton, "配置信号源");
 			this.configureSourceButton.Enabled = true;
 			this.frequencyShiftCheckBox.Enabled = flag;
 			this.frequencyShiftNumericUpDown.Enabled = this.frequencyShiftCheckBox.Checked;
@@ -4096,12 +6006,12 @@ namespace SDRSharp
 			if (this.audioGainTrackBar.Value == this.audioGainTrackBar.Minimum)
 			{
 				this._vfo.Muted = true;
-				this._tooltip.SetToolTip(this.audioGainTrackBar, "Muted");
+				this._tooltip.SetToolTip(this.audioGainTrackBar, "已静音");
 			}
 			else
 			{
 				this._vfo.Muted = false;
-				this._tooltip.SetToolTip(this.audioGainTrackBar, this.audioGainTrackBar.Value + " dB");
+				this._tooltip.SetToolTip(this.audioGainTrackBar, this.audioGainTrackBar.Value + " 分贝");
 			}
 			this.UpdateMuteButton();
 			this.NotifyPropertyChanged("AudioGain");
@@ -4139,12 +6049,15 @@ namespace SDRSharp
 			if (this._vfo.Muted)
 			{
 				this.muteButton.Image = Resources.audio_muted;
-				this._tooltip.SetToolTip(this.muteButton, "Unmute");
+				this._tooltip.SetToolTip(this.muteButton, "取消静音");
+				// P2：名称随状态切换，读屏念到的就是当前可执行的动作
+				this.muteButton.AccessibleName = "取消静音";
 			}
 			else
 			{
 				this.muteButton.Image = Resources.audio_unmuted;
-				this._tooltip.SetToolTip(this.muteButton, "Mute");
+				this._tooltip.SetToolTip(this.muteButton, "静音");
+				this.muteButton.AccessibleName = "静音";
 			}
 		}
 
@@ -4164,7 +6077,7 @@ namespace SDRSharp
 			catch (Exception ex)
 			{
 				this.StopRadio();
-				MessageBox.Show(this, ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+				MessageBox.Show(this, ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Hand);
 			}
 		}
 
@@ -4181,15 +6094,19 @@ namespace SDRSharp
 			{
 			case TuningStyle.Free:
 				this.tuningStyleButton.Image = Resources.free_tuning;
-				this._tooltip.SetToolTip(this.tuningStyleButton, "Free tuning");
+				this._tooltip.SetToolTip(this.tuningStyleButton, "自由调谐");
+				// P2：名称带上当前状态，读屏听到的是"这是什么 + 现在是什么"
+				this.tuningStyleButton.AccessibleName = "调谐方式，自由调谐";
 				break;
 			case TuningStyle.Sticky:
 				this.tuningStyleButton.Image = Resources.sticky;
-				this._tooltip.SetToolTip(this.tuningStyleButton, "Sticky tuning");
+				this._tooltip.SetToolTip(this.tuningStyleButton, "粘滞调谐");
+				this.tuningStyleButton.AccessibleName = "调谐方式，粘滞调谐";
 				break;
 			case TuningStyle.Center:
 				this.tuningStyleButton.Image = Resources.center_24;
-				this._tooltip.SetToolTip(this.tuningStyleButton, "Center tuning");
+				this._tooltip.SetToolTip(this.tuningStyleButton, "居中调谐");
+				this.tuningStyleButton.AccessibleName = "调谐方式，居中调谐";
 				if (this.SourceIsTunable)
 				{
 					this.ResetFrequency(this.Frequency);
@@ -4547,79 +6464,103 @@ namespace SDRSharp
 			this.lockCarrierCheckBox.Enabled = (this.dsbRadioButton.Checked || this.amRadioButton.Checked || this.usbRadioButton.Checked || this.lsbRadioButton.Checked);
 			this.useAntiFadingCheckBox.Enabled = (this.lockCarrierCheckBox.Checked && this.lockCarrierCheckBox.Enabled && (this.amRadioButton.Checked || this.dsbRadioButton.Checked));
 			this.spectrumAnalyzer.StatusText = string.Empty;
-			if (!this._initializing)
-			{
-				this._modeStates[this._vfo.DetectorType] = this.GetModeState();
-			}
+			// 先定这次切到哪个模式。单选按钮切换的瞬间会出现"一个都没选中"的中间态，
+			// 这时必须直接返回：否则会把上一个模式的状态又应用一遍，还可能把旧带宽写进新模式，
+			// 表现就是"切了模式，带宽还是上一个模式的"。
+			DetectorType target;
 			if (this.wfmRadioButton.Checked)
 			{
-				this._vfo.DetectorType = DetectorType.WFM;
-				this.waterfall.BandType = BandType.Center;
-				this.spectrumAnalyzer.BandType = BandType.Center;
-				this.waterfall.FilterOffset = 0;
-				this.spectrumAnalyzer.FilterOffset = 0;
+				target = DetectorType.WFM;
 			}
 			else if (this.nfmRadioButton.Checked)
 			{
-				this._vfo.DetectorType = DetectorType.NFM;
-				this.waterfall.BandType = BandType.Center;
-				this.spectrumAnalyzer.BandType = BandType.Center;
-				this.waterfall.FilterOffset = 0;
-				this.spectrumAnalyzer.FilterOffset = 0;
+				target = DetectorType.NFM;
 			}
 			else if (this.amRadioButton.Checked)
 			{
-				this._vfo.DetectorType = DetectorType.AM;
-				this.waterfall.BandType = BandType.Center;
-				this.spectrumAnalyzer.BandType = BandType.Center;
-				this.waterfall.FilterOffset = 0;
-				this.spectrumAnalyzer.FilterOffset = 0;
+				target = DetectorType.AM;
 			}
 			else if (this.lsbRadioButton.Checked)
 			{
-				this._vfo.DetectorType = DetectorType.LSB;
+				target = DetectorType.LSB;
+			}
+			else if (this.usbRadioButton.Checked)
+			{
+				target = DetectorType.USB;
+			}
+			else if (this.dsbRadioButton.Checked)
+			{
+				target = DetectorType.DSB;
+			}
+			else if (this.cwRadioButton.Checked)
+			{
+				target = DetectorType.CW;
+			}
+			else if (this.rawRadioButton.Checked)
+			{
+				target = DetectorType.RAW;
+			}
+			else
+			{
+				return;
+			}
+			// 只保存"真正要离开"的那个模式的参数，不再按 _vfo 当前值盲存，
+			// 避免把当前界面上的带宽写进另一个模式的档位。
+			if (!this._initializing && this._vfo.DetectorType != target)
+			{
+				this._modeStates[this._vfo.DetectorType] = this.GetModeState();
+			}
+			this._vfo.DetectorType = target;
+			switch (target)
+			{
+			case DetectorType.LSB:
 				this.waterfall.BandType = BandType.Lower;
 				this.spectrumAnalyzer.BandType = BandType.Lower;
 				this.waterfall.FilterOffset = -100;
 				this.spectrumAnalyzer.FilterOffset = -100;
-			}
-			else if (this.usbRadioButton.Checked)
-			{
-				this._vfo.DetectorType = DetectorType.USB;
+				break;
+			case DetectorType.USB:
 				this.waterfall.BandType = BandType.Upper;
 				this.spectrumAnalyzer.BandType = BandType.Upper;
 				this.waterfall.FilterOffset = 100;
 				this.spectrumAnalyzer.FilterOffset = 100;
-			}
-			else if (this.dsbRadioButton.Checked)
-			{
-				this._vfo.DetectorType = DetectorType.DSB;
+				break;
+			default:
 				this.waterfall.BandType = BandType.Center;
 				this.spectrumAnalyzer.BandType = BandType.Center;
 				this.waterfall.FilterOffset = 0;
 				this.spectrumAnalyzer.FilterOffset = 0;
-			}
-			else if (this.cwRadioButton.Checked)
-			{
-				this._vfo.DetectorType = DetectorType.CW;
-				this.waterfall.BandType = BandType.Center;
-				this.spectrumAnalyzer.BandType = BandType.Center;
-				this.waterfall.FilterOffset = 0;
-				this.spectrumAnalyzer.FilterOffset = 0;
-			}
-			else if (this.rawRadioButton.Checked)
-			{
-				this._vfo.DetectorType = DetectorType.RAW;
-				this.waterfall.BandType = BandType.Center;
-				this.spectrumAnalyzer.BandType = BandType.Center;
-				this.waterfall.FilterOffset = 0;
-				this.spectrumAnalyzer.FilterOffset = 0;
+				break;
 			}
 			this._vfo.RdsReset();
 			this.UpdateVFOSource();
 			this.UpdateFilterBandwidth();
-			this.SetModeState(this._modeStates[this._vfo.DetectorType]);
+			int[] modeState = this._modeStates[target];
+			this.SetModeState(modeState);
+			// 同一轮消息里，滤波器的图形控件可能按旧带宽回写一次，把刚设好的值顶掉。
+			// 这里在消息处理完之后再压实一次，保证切完就是该模式自己的带宽。
+			int wantedBandwidth = Math.Min(modeState[0], (int)this.filterBandwidthNumericUpDown.Maximum);
+			if (this.IsHandleCreated)
+			{
+				this.BeginInvoke(new MethodInvoker(delegate
+				{
+					this.EnforceModeBandwidth(target, wantedBandwidth);
+				}));
+			}
 			this.NotifyPropertyChanged("DetectorType");
+			// 切换即落盘：原先只在关闭窗口时统一写配置，程序被强行结束、或关闭途中出异常，
+			// 刚切好的模式就丢了。这里切换后立刻写一次，保证下次启动读到的是同一个模式。
+			if (!this._initializing)
+			{
+				try
+				{
+					Utils.SaveSetting("detectorType", (int)this._vfo.DetectorType);
+				}
+				catch (Exception)
+				{
+					// 写配置失败不能影响切换本身：模式已经生效，只是这次没落盘。
+				}
+			}
 		}
 
 		private void UpdateVFOSource()
@@ -4782,6 +6723,8 @@ namespace SDRSharp
 					this.NotifyPropertyChanged("StepSize");
 				}
 			}
+			// 放在 if 外面：加载配置时 _configuringSnap 为真，这里也要同步精度。
+			this.ApplySpeechFrequencyResolution();
 		}
 
 		private void panview_BandwidthChanged(object sender, BandwidthEventArgs e)
@@ -4811,7 +6754,7 @@ namespace SDRSharp
 				}
 				catch (Exception ex)
 				{
-					MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+					MessageBox.Show(ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Hand);
 				}
 			}
 			else if (this.SourceIsFrontEnd)
@@ -4881,6 +6824,27 @@ namespace SDRSharp
 			this.lockCarrierCheckBox_CheckedChanged(null, null);
 			this.useAntiFadingCheckBox.Checked = (state[11] == 1);
 			this.useAntiFadingCheckBox_CheckedChanged(null, null);
+		}
+
+		/// <summary>
+		/// 模式切换后的兜底：确认带宽停在目标模式自己的值上。
+		/// 只有模式没再变、当前值确实偏离时才写一次，不会和用户手调打架。
+		/// </summary>
+		private void EnforceModeBandwidth(DetectorType mode, int wanted)
+		{
+			if (this._vfo == null || this._vfo.DetectorType != mode)
+			{
+				return;
+			}
+			int limit = (int)this.filterBandwidthNumericUpDown.Maximum;
+			if (wanted > limit)
+			{
+				wanted = limit;
+			}
+			if (this.FilterBandwidth != wanted)
+			{
+				this.filterBandwidthNumericUpDown.Value = wanted;
+			}
 		}
 
 		private void lockCarrierCheckBox_CheckedChanged(object sender, EventArgs e)
@@ -5135,7 +7099,7 @@ namespace SDRSharp
 			NameValueCollection nameValueCollection = (NameValueCollection)ConfigurationManager.GetSection("sharpPlugins");
 			if (nameValueCollection == null)
 			{
-				MessageBox.Show("Configuration section 'sharpPlugins' was not found. Please check 'SDRSharp.exe.config'.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+				MessageBox.Show("未找到 sharpPlugins 配置节，请检查 SDRSharp.exe.config。", "警告", MessageBoxButtons.OK, MessageBoxIcon.Hand);
 			}
 			else
 			{
@@ -5225,6 +7189,8 @@ namespace SDRSharp
 				}
 				nextPanel.NextPanel = collapsiblePanel;
 				this.controlPanel.Controls.Add(collapsiblePanel);
+				// 插件面板同样支持键盘开合与状态播报。
+				this.WireCollapsiblePanel(collapsiblePanel);
 			}
 		}
 
@@ -5478,7 +7444,9 @@ namespace SDRSharp
 		public void StartRadio()
 		{
 			this.playStopButton.Image = Resources.sdr_stop;
-			this._tooltip.SetToolTip(this.playStopButton, "Stop");
+			this._tooltip.SetToolTip(this.playStopButton, "停止");
+			// P2：按钮此刻的动作是"停止"，名称跟着走
+			this.playStopButton.AccessibleName = "停止";
 			try
 			{
 				this.ConnectSource();
@@ -5506,7 +7474,8 @@ namespace SDRSharp
 		public void StopRadio()
 		{
 			this.playStopButton.Image = Resources.sdr_start;
-			this._tooltip.SetToolTip(this.playStopButton, "Start");
+			this._tooltip.SetToolTip(this.playStopButton, "开始");
+			this.playStopButton.AccessibleName = "开始";
 			this._streamControl.Stop();
 			this._iqBalancerProcessor.Engine.Reset();
 			this._fftStream.Close();

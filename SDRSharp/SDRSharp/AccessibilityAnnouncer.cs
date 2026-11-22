@@ -1,0 +1,669 @@
+﻿using System;
+using System.Configuration;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+using SDRSharp.FrequencyEdit;
+
+namespace SDRSharp
+{
+	/// <summary>
+	/// 播报调度层。职责：
+	///   一，按配置生成频率的可读文本（格式 A / B / C）
+	///   二，区分"即时播报"与"防抖播报"两种模式
+	///   三，先走争渡通道（ZDSRAPI.Speak），失败则回退标准无障碍事件
+	/// 只接收"要念什么"，不计算频率、不碰 DSP。
+	///
+	/// 参数全部来自 App.config，代码内不留可调魔数（见方案 V2 核对项四）。
+	/// </summary>
+	internal sealed class AccessibilityAnnouncer : IFrequencyAnnouncer
+	{
+		private readonly Control _target;
+		private readonly Timer _debounceTimer = new Timer();
+		private readonly int _debounceMs;
+		private readonly string _format;
+		private readonly bool _fallbackEnabled;
+		// P1.5 对照实验：播报时是否打断正在进行的语音。默认 true，与旧行为一致。
+		private readonly bool _speakInterrupt;
+		// P1.5 对照实验：争渡通道播报时是否在文本末尾追加填充字。默认关闭。
+		// 仅作用于 ZdsrAPI 送出的文本，不进入 AccessibleName，也不影响后备通道。
+		private readonly bool _tailPadEnabled;
+		private readonly string _tailPadText;
+		// P1.5 后备通道事件型：ValueChange / Focus / Both。实测争渡只对 Focus 出声。
+		private readonly string _fallbackEvent;
+		// 事件型后备通道：短名称恢复延时。读屏软件异步读取名称，恢复必须晚于它取完。
+		private readonly int _fallbackRestoreMs;
+		private readonly Timer _fallbackRestoreTimer = new Timer();
+		// P1.5 定位实验：可访问角色与切位播报延迟。两者都只影响争渡如何对待方向键。
+		private readonly AccessibleRole _roleOverride;
+		// 短播报期间临时使用的角色（A11y.FallbackRole）。null 表示不替换、沿用 A11y.AccessibleRole。
+		private readonly AccessibleRole? _shortAnnounceRole;
+		// 焦点进入时是否同样丢弃角色名（A11y.FocusDropRole，默认 true）。
+		private readonly bool _focusDropRole;
+		// 焦点进入时是否朗读操作说明（A11y.FocusReadDescription，默认 false）。
+		private readonly bool _focusReadDescription;
+		// 本次运行中首次进入频率控件时附加的简短提示（A11y.FirstFocusHint）。空串表示不提示。
+		private readonly string _firstFocusHint;
+		private readonly int _positionDelayMs;
+		// 播报频率的取整粒度（赫兹）。默认 1000（念到千赫），宿主按当前调谐步进调粗到 10 万赫兹。
+		private long _frequencyResolutionHz = 1000L;
+		// 诊断日志（A11y.DiagLog，默认关闭）：记录实际送出的文本、Speak 返回码与朗读状态时间轴。
+		// 只写文件，不改变任何播报行为；发布前应保持关闭。
+		private readonly bool _diagEnabled;
+		private readonly string _diagPath;
+		private readonly Timer _diagTimer = new Timer();
+		private readonly Stopwatch _diagWatch = new Stopwatch();
+		private int _diagLastState = -1;
+		private bool _diagRunning;
+		private string _pendingText;
+		private DateTime _lastSpoken = DateTime.MinValue;
+
+		internal AccessibilityAnnouncer(Control target)
+		{
+			this._target = target;
+			this._format = ReadFormat();
+			this._debounceMs = ReadInt("A11y.DebounceMs", 250, 0, 2000);
+			this._fallbackEnabled = ReadBool("A11y.FallbackEnabled", true);
+			this._speakInterrupt = ReadBool("A11y.SpeakInterrupt", true);
+			this._tailPadEnabled = ReadBool("A11y.TailPadEnabled", false);
+			this._tailPadText = ReadString("A11y.TailPadText", "，完");
+			this._fallbackEvent = ReadFallbackEvent();
+			this._fallbackRestoreMs = ReadInt("A11y.FallbackRestoreMs", 800, 100, 5000);
+			this._fallbackRestoreTimer.Interval = this._fallbackRestoreMs;
+			this._fallbackRestoreTimer.Tick += this.FallbackRestoreTimer_Tick;
+			this._roleOverride = ReadRole();
+			this._shortAnnounceRole = ReadFallbackRole();
+			this._focusDropRole = ReadBool("A11y.FocusDropRole", true);
+			this._focusReadDescription = ReadBool("A11y.FocusReadDescription", false);
+			this._firstFocusHint = ReadString("A11y.FirstFocusHint", "可编辑，上下光标调值，左右光标切位");
+			this._positionDelayMs = ReadInt("A11y.PositionDelayMs", 0, 0, 5000);
+			this._diagEnabled = ReadBool("A11y.DiagLog", false);
+			this._diagPath = ReadString("A11y.DiagLogPath", "D:\\SDRSharp\\TestLogs\\a11y_diag.log");
+			if (this._diagEnabled)
+			{
+				this._diagTimer.Interval = 20;
+				this._diagTimer.Tick += this.DiagTimer_Tick;
+			}
+			this._debounceTimer.Interval = (this._debounceMs > 0) ? this._debounceMs : 1;
+			this._debounceTimer.Tick += this.DebounceTimer_Tick;
+		}
+
+		/// <summary>
+		/// 当前是否使用争渡通道。供宿主判断是否需要重试初始化。
+		/// </summary>
+		internal bool IsZdsrActive
+		{
+			get { return ZdsrSpeech.IsAvailable; }
+		}
+
+		/// <summary>
+		/// A11y.AccessibleRole 解析结果，由宿主注入频率控件的可访问角色。
+		/// </summary>
+		internal AccessibleRole RoleOverride
+		{
+			get { return this._roleOverride; }
+		}
+
+		/// <summary>
+		/// A11y.FallbackRole 解析结果：短播报期间临时使用的角色。null 表示不替换。
+		/// </summary>
+		internal AccessibleRole? ShortAnnounceRole
+		{
+			get { return this._shortAnnounceRole; }
+		}
+
+		/// <summary>
+		/// A11y.FocusDropRole：焦点进入时是否同样丢弃角色名。
+		/// </summary>
+		internal bool DropRoleOnFocus
+		{
+			get { return this._focusDropRole; }
+		}
+
+		/// <summary>
+		/// A11y.FocusReadDescription：焦点进入时是否朗读操作说明。
+		/// </summary>
+		internal bool FocusReadDescription
+		{
+			get { return this._focusReadDescription; }
+		}
+
+		/// <summary>
+		/// A11y.FirstFocusHint：本次运行中首次进入频率控件时附加的简短操作提示。
+		/// 空字符串表示不提示。
+		/// </summary>
+		internal string FirstFocusHint
+		{
+			get { return this._firstFocusHint; }
+		}
+
+		/// <summary>
+		/// A11y.PositionDelayMs，切位播报的强制延迟（毫秒）。0 表示不延迟。
+		/// </summary>
+		internal int PositionDelayMs
+		{
+			get { return this._positionDelayMs; }
+		}
+
+		/// <summary>
+		/// 播报频率的取整粒度（赫兹）。1000 = 念到千赫；100000 = 念到 0.1 兆赫。
+		/// 只影响朗读，不改动 VFO 实际频率。
+		/// </summary>
+		public long FrequencyResolutionHz
+		{
+			get { return this._frequencyResolutionHz; }
+			set { this._frequencyResolutionHz = (value > 0L) ? value : 1000L; }
+		}
+
+		/// <summary>四舍五入到指定粒度；粒度为 1 时原样返回。</summary>
+		private static long RoundFrequency(long frequency, long resolution)
+		{
+			if (resolution <= 1L)
+			{
+				return frequency;
+			}
+			return (frequency + resolution / 2L) / resolution * resolution;
+		}
+
+		public string FormatFrequency(long frequency)
+		{
+			bool flag = frequency < 0L;
+			long num = flag ? (-frequency) : frequency;
+			num = AccessibilityAnnouncer.RoundFrequency(num, this._frequencyResolutionHz);
+			string text;
+			if (this._format == "B")
+			{
+				text = AccessibilityAnnouncer.FormatSegmented(num);
+			}
+			else if (this._format == "C")
+			{
+				text = AccessibilityAnnouncer.FormatDigitByDigit(num);
+			}
+			else
+			{
+				text = AccessibilityAnnouncer.FormatScaled(num);
+			}
+			if (flag)
+			{
+				return "负" + text;
+			}
+			return text;
+		}
+
+		public void Announce(string text, bool debounce)
+		{
+			if (string.IsNullOrEmpty(text))
+			{
+				return;
+			}
+			if (!debounce || this._debounceMs <= 0)
+			{
+				this.CancelPending();
+				this.SpeakNow(text);
+				return;
+			}
+			// 首按立即出声，连按只保留最终值（先导 + 拖尾混合策略）
+			TimeSpan timeSpan = DateTime.Now - this._lastSpoken;
+			if (timeSpan.TotalMilliseconds >= (double)this._debounceMs)
+			{
+				this.CancelPending();
+				this.SpeakNow(text);
+				return;
+			}
+			this._pendingText = text;
+			this._debounceTimer.Stop();
+			this._debounceTimer.Start();
+		}
+
+		/// <summary>
+		/// 取消尚未播出的防抖内容。即时播报前调用，避免旧值在新值之后念出来。
+		/// </summary>
+		internal void CancelPending()
+		{
+			this._debounceTimer.Stop();
+			this._pendingText = null;
+		}
+
+		private void DebounceTimer_Tick(object sender, EventArgs e)
+		{
+			this._debounceTimer.Stop();
+			// 强制延迟会临时改 Interval，每次触发后恢复成防抖窗口，避免影响连按合并。
+			this._debounceTimer.Interval = (this._debounceMs > 0) ? this._debounceMs : 1;
+			string text = this._pendingText;
+			this._pendingText = null;
+			if (!string.IsNullOrEmpty(text))
+			{
+				this.SpeakNow(text);
+			}
+		}
+
+		/// <summary>
+		/// 强制延迟播报：无视防抖窗口，delayMs 毫秒后送出。
+		/// 用于切位播报——读屏软件对方向键的即时处理会在播报开始约 250ms 处掐断语音，
+		/// 把播报整体后移即可避开。
+		/// </summary>
+		public void AnnounceDelayed(string text, int delayMs)
+		{
+			if (string.IsNullOrEmpty(text))
+			{
+				return;
+			}
+			if (delayMs <= 0)
+			{
+				this.Announce(text, false);
+				return;
+			}
+			this._pendingText = text;
+			this._debounceTimer.Stop();
+			this._debounceTimer.Interval = delayMs;
+			this._debounceTimer.Start();
+		}
+
+		private void SpeakNow(string text)
+		{
+			this._lastSpoken = DateTime.Now;
+			// P1.5 对照实验：可选尾部填充。只改送给争渡的文本，
+			// AccessibleName 与后备通道一律保持原文，因此填充字不会进入读屏缓存、
+			// 不会出现在剪贴板，也不会污染任何对外可见的文本。
+			string text2 = this._tailPadEnabled ? (text + this._tailPadText) : text;
+			int state = ZdsrSpeech.GetState();
+			bool flag = ZdsrSpeech.Speak(text2, this._speakInterrupt);
+			this.Diag(string.Concat(new string[]
+			{
+				"SPEAK len=",
+				text2.Length.ToString(),
+				" pad=",
+				this._tailPadEnabled ? "1" : "0",
+				" interrupt=",
+				this._speakInterrupt ? "1" : "0",
+				" rc=",
+				flag ? "ok" : "fail",
+				" st0=",
+				state.ToString(),
+				" text=[",
+				text2,
+				"]"
+			}));
+			if (flag)
+			{
+				this.StartDiag();
+				return;
+			}
+			if (!this._fallbackEnabled || this._target == null)
+			{
+				return;
+			}
+			// 后备通道：靠控件的可访问名称承载文本（控件在播报前已同步名称）
+			try
+			{
+				if (this._target.InvokeRequired)
+				{
+					this._target.BeginInvoke((MethodInvoker)delegate
+					{
+						this.FallbackSpeak(text);
+					});
+					return;
+				}
+				this.FallbackSpeak(text);
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		/// <summary>
+		/// 事件型后备通道播报：先把控件名称临时换成要念的短句（值、说明同时置空），
+		/// 再发出无障碍事件让读屏软件念这一句，随后延时恢复常规名称。
+		/// 不这样做的话，每次切位都会念"频率 xxx，赫兹十位 + 角色 + 值 + 整段操作说明"。
+		/// 另注：原来只发 NameChange，MSAA 语义是"名称属性已变更"，读屏只更新缓存、不开口；
+		/// 实测争渡对 ValueChange 同样不出声，只有 Focus 会念，故事件型定为 Focus。
+		/// </summary>
+		private void FallbackSpeak(string text)
+		{
+			try
+			{
+				IAccessibleEventSource accessibleEventSource = this._target as IAccessibleEventSource;
+				if (accessibleEventSource != null)
+				{
+					accessibleEventSource.BeginShortAnnouncement(text);
+				}
+				this._fallbackRestoreTimer.Stop();
+				this._fallbackRestoreTimer.Start();
+				this.NotifyFallbackEvent();
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		private void FallbackRestoreTimer_Tick(object sender, EventArgs e)
+		{
+			this._fallbackRestoreTimer.Stop();
+			try
+			{
+				IAccessibleEventSource accessibleEventSource = this._target as IAccessibleEventSource;
+				if (accessibleEventSource != null)
+				{
+					accessibleEventSource.EndShortAnnouncement();
+				}
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		private void NotifyFallbackEvent()
+		{
+			try
+			{
+				// Control.AccessibilityNotifyClients 是 protected，外部类不能直接调用（CS0122）。
+				// AccessibleObject.NotifyClients 在本框架版本中不是 public（CS1061），同样不可用。
+				// 因此改由控件自身（Control 派生类）在内部调用，经 IAccessibleEventSource 暴露出来。
+				IAccessibleEventSource accessibleEventSource = this._target as IAccessibleEventSource;
+				if (accessibleEventSource == null)
+				{
+					return;
+				}
+				bool flag = this._fallbackEvent == "Focus" || this._fallbackEvent == "Both";
+				bool flag2 = this._fallbackEvent != "Focus";
+				if (flag2)
+				{
+					accessibleEventSource.NotifyAccessibilityEvent(AccessibleEvents.ValueChange, -1);
+				}
+				if (flag)
+				{
+					accessibleEventSource.NotifyAccessibilityEvent(AccessibleEvents.Focus, -1);
+				}
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		/// <summary>
+		/// 写一行诊断日志。仅在 A11y.DiagLog=true 时动作，任何异常都吞掉，绝不影响播报。
+		/// </summary>
+		/// <summary>诊断日志是否开启。关闭时调用方应跳过文本拼接，避免无谓开销。</summary>
+		internal bool DiagEnabled
+		{
+			get { return this._diagEnabled; }
+		}
+
+		internal void Diag(string message)
+		{
+			if (!this._diagEnabled)
+			{
+				return;
+			}
+			try
+			{
+				string directory = Path.GetDirectoryName(this._diagPath);
+				if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+				{
+					Directory.CreateDirectory(directory);
+				}
+				File.AppendAllText(this._diagPath, DateTime.Now.ToString("HH:mm:ss.fff") + "  " + message + "\r\n", Encoding.UTF8);
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		/// <summary>
+		/// 播报发出后开始采样朗读状态。状态跳变即记录，3 秒后自动停止。
+		/// 只读状态，不打断、不改变任何朗读行为。
+		/// </summary>
+		private void StartDiag()
+		{
+			if (!this._diagEnabled)
+			{
+				return;
+			}
+			this._diagLastState = ZdsrSpeech.GetState();
+			this._diagWatch.Reset();
+			this._diagWatch.Start();
+			this._diagRunning = true;
+			this.Diag("  STATE t=0 st=" + this._diagLastState.ToString());
+			this._diagTimer.Stop();
+			this._diagTimer.Start();
+		}
+
+		private void DiagTimer_Tick(object sender, EventArgs e)
+		{
+			if (!this._diagRunning)
+			{
+				this._diagTimer.Stop();
+				return;
+			}
+			int state = ZdsrSpeech.GetState();
+			long elapsedMilliseconds = this._diagWatch.ElapsedMilliseconds;
+			if (state != this._diagLastState)
+			{
+				this.Diag("  STATE t=" + elapsedMilliseconds.ToString() + " st=" + state.ToString());
+				this._diagLastState = state;
+			}
+			if (elapsedMilliseconds > 3000L)
+			{
+				this._diagRunning = false;
+				this._diagTimer.Stop();
+				this.Diag("  STATE end t=" + elapsedMilliseconds.ToString() + " st=" + ZdsrSpeech.GetState().ToString());
+			}
+		}
+
+		/// <summary>
+		/// 读取 A11y.AccessibleRole（Text / SpinButton / Pane / Indicator / Slider ...）。
+		/// 缺省或名字非法时回退 SpinButton，避免 Text 角色导致播报截断。
+		/// </summary>
+		private static AccessibleRole ReadRole()
+		{
+			string text = ConfigurationManager.AppSettings["A11y.AccessibleRole"];
+			if (string.IsNullOrEmpty(text))
+			{
+				return AccessibleRole.SpinButton;
+			}
+			try
+			{
+				return (AccessibleRole)Enum.Parse(typeof(AccessibleRole), text.Trim(), true);
+			}
+			catch (Exception)
+			{
+				return AccessibleRole.SpinButton;
+			}
+		}
+
+		/// <summary>
+		/// A11y.FallbackRole：短播报期间临时使用的角色。
+		/// 事件型后备通道靠焦点事件出声，读屏软件必定会念角色名，因此用更安静的角色压缩冗余。
+		/// 取值 "Same" 表示不替换（沿用 A11y.AccessibleRole）。
+		/// </summary>
+		private static AccessibleRole? ReadFallbackRole()
+		{
+			string text = ConfigurationManager.AppSettings["A11y.FallbackRole"];
+			if (string.IsNullOrEmpty(text))
+			{
+				return new AccessibleRole?(AccessibleRole.None);
+			}
+			text = text.Trim();
+			if (string.Equals(text, "Same", StringComparison.OrdinalIgnoreCase))
+			{
+				return null;
+			}
+			try
+			{
+				return new AccessibleRole?((AccessibleRole)Enum.Parse(typeof(AccessibleRole), text, true));
+			}
+			catch (Exception)
+			{
+				return new AccessibleRole?(AccessibleRole.None);
+			}
+		}
+
+		private static string ReadFallbackEvent()
+		{
+			string text = ConfigurationManager.AppSettings["A11y.FallbackEvent"];
+			if (string.IsNullOrEmpty(text))
+			{
+				return "Focus";
+			}
+			text = text.Trim();
+			if (string.Equals(text, "Focus", StringComparison.OrdinalIgnoreCase))
+			{
+				return "Focus";
+			}
+			if (string.Equals(text, "Both", StringComparison.OrdinalIgnoreCase))
+			{
+				return "Both";
+			}
+			return "Focus";
+		}
+
+		private static string ReadFormat()
+		{
+			string text = ConfigurationManager.AppSettings["A11y.AnnounceFormat"];
+			if (string.IsNullOrEmpty(text))
+			{
+				return "A";
+			}
+			text = text.Trim().ToUpperInvariant();
+			if (text == "B" || text == "C" || text == "A")
+			{
+				return text;
+			}
+			return "A";
+		}
+
+		private static int ReadInt(string key, int defaultValue, int min, int max)
+		{
+			string text = ConfigurationManager.AppSettings[key];
+			int num;
+			if (string.IsNullOrEmpty(text) || !int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out num))
+			{
+				return defaultValue;
+			}
+			if (num < min)
+			{
+				return min;
+			}
+			if (num > max)
+			{
+				return max;
+			}
+			return num;
+		}
+
+		private static bool ReadBool(string key, bool defaultValue)
+		{
+			string text = ConfigurationManager.AppSettings[key];
+			if (string.IsNullOrEmpty(text))
+			{
+				return defaultValue;
+			}
+			return !string.Equals(text.Trim(), "false", StringComparison.OrdinalIgnoreCase);
+		}
+
+		/// <summary>
+		/// 读取字符串配置。空值视为未配置，回落默认值；不做 Trim，以便允许"空格"作为填充字。
+		/// </summary>
+		private static string ReadString(string key, string defaultValue)
+		{
+			string text = ConfigurationManager.AppSettings[key];
+			if (string.IsNullOrEmpty(text))
+			{
+				return defaultValue;
+			}
+			return text;
+		}
+
+		/// <summary>
+		/// 格式 A：按量级换算，只用一个单位，小数用"点"字面量，
+		/// 让 TTS 稳定读成小数（避免半角句点被读成停顿或点号的歧义）。
+		/// </summary>
+		private static string FormatScaled(long frequency)
+		{
+			if (frequency < 1000L)
+			{
+				return frequency.ToString(CultureInfo.InvariantCulture) + "赫兹";
+			}
+			if (frequency < 1000000L)
+			{
+				return AccessibilityAnnouncer.BuildDecimal(frequency, 1000L, 3, "千赫");
+			}
+			if (frequency < 1000000000L)
+			{
+				return AccessibilityAnnouncer.BuildDecimal(frequency, 1000000L, 6, "兆赫");
+			}
+			return AccessibilityAnnouncer.BuildDecimal(frequency, 1000000000L, 9, "吉赫");
+		}
+
+		private static string BuildDecimal(long frequency, long unit, int fractionDigits, string unitName)
+		{
+			long num = frequency / unit;
+			long num2 = frequency % unit;
+			if (num2 == 0L)
+			{
+				return num.ToString(CultureInfo.InvariantCulture) + unitName;
+			}
+			string text = num2.ToString(CultureInfo.InvariantCulture).PadLeft(fractionDigits, '0').TrimEnd(new char[]
+			{
+				'0'
+			});
+			return num.ToString(CultureInfo.InvariantCulture) + "点" + text + unitName;
+		}
+
+		/// <summary>
+		/// 格式 B：兆赫 / 千赫 / 赫兹 三段全展开，无小数，绝对精确。
+		/// </summary>
+		private static string FormatSegmented(long frequency)
+		{
+			long num = frequency / 1000000000L;
+			long num2 = frequency / 1000000L % 1000L;
+			long num3 = frequency / 1000L % 1000L;
+			long num4 = frequency % 1000L;
+			StringBuilder stringBuilder = new StringBuilder();
+			AccessibilityAnnouncer.AppendSegment(stringBuilder, num, "吉赫");
+			AccessibilityAnnouncer.AppendSegment(stringBuilder, num2, "兆赫");
+			AccessibilityAnnouncer.AppendSegment(stringBuilder, num3, "千赫");
+			AccessibilityAnnouncer.AppendSegment(stringBuilder, num4, "赫兹");
+			if (stringBuilder.Length == 0)
+			{
+				stringBuilder.Append("零赫兹");
+			}
+			return stringBuilder.ToString();
+		}
+
+		private static void AppendSegment(StringBuilder builder, long value, string unitName)
+		{
+			if (value == 0L)
+			{
+				return;
+			}
+			if (builder.Length > 0)
+			{
+				builder.Append(' ');
+			}
+			builder.Append(value.ToString(CultureInfo.InvariantCulture));
+			builder.Append(unitName);
+		}
+
+		/// <summary>
+		/// 格式 C：逐位念，用于输入后核对每一位。
+		/// </summary>
+		private static string FormatDigitByDigit(long frequency)
+		{
+			string text = frequency.ToString(CultureInfo.InvariantCulture);
+			StringBuilder stringBuilder = new StringBuilder();
+			for (int i = 0; i < text.Length; i++)
+			{
+				if (i > 0)
+				{
+					stringBuilder.Append(' ');
+				}
+				stringBuilder.Append(text[i]);
+			}
+			stringBuilder.Append(" 赫兹");
+			return stringBuilder.ToString();
+		}
+	}
+}

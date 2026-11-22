@@ -190,19 +190,21 @@ namespace SDRSharp.PanView
 			this.colorListBox.Name = "colorListBox";
 			this.colorListBox.Size = new Size(107, 238);
 			this.colorListBox.TabIndex = 0;
+			// 列表本身没有可见标题，读屏只会念"列表"。补一个名称说明它是渐变颜色列表。
+			this.colorListBox.AccessibleName = "渐变颜色列表";
 			this.colorListBox.DrawItem += this.colorListBox_DrawItem;
 			this.upButton.Location = new Point(164, 12);
 			this.upButton.Name = "upButton";
 			this.upButton.Size = new Size(75, 23);
 			this.upButton.TabIndex = 1;
-			this.upButton.Text = "Up";
+			this.upButton.Text = "上移";
 			this.upButton.UseVisualStyleBackColor = true;
 			this.upButton.Click += this.upButton_Click;
 			this.downButton.Location = new Point(164, 41);
 			this.downButton.Name = "downButton";
 			this.downButton.Size = new Size(75, 23);
 			this.downButton.TabIndex = 2;
-			this.downButton.Text = "Down";
+			this.downButton.Text = "下移";
 			this.downButton.UseVisualStyleBackColor = true;
 			this.downButton.Click += this.downButton_Click;
 			this.gradientPictureBox.BorderStyle = BorderStyle.FixedSingle;
@@ -216,14 +218,14 @@ namespace SDRSharp.PanView
 			this.addButton.Name = "addButton";
 			this.addButton.Size = new Size(75, 23);
 			this.addButton.TabIndex = 3;
-			this.addButton.Text = "Add";
+			this.addButton.Text = "添加";
 			this.addButton.UseVisualStyleBackColor = true;
 			this.addButton.Click += this.addButton_Click;
 			this.deleteButton.Location = new Point(164, 99);
 			this.deleteButton.Name = "deleteButton";
 			this.deleteButton.Size = new Size(75, 23);
 			this.deleteButton.TabIndex = 4;
-			this.deleteButton.Text = "Delete";
+			this.deleteButton.Text = "删除";
 			this.deleteButton.UseVisualStyleBackColor = true;
 			this.deleteButton.Click += this.deleteButton_Click;
 			this.cancelButton.DialogResult = DialogResult.Cancel;
@@ -231,14 +233,14 @@ namespace SDRSharp.PanView
 			this.cancelButton.Name = "cancelButton";
 			this.cancelButton.Size = new Size(75, 23);
 			this.cancelButton.TabIndex = 6;
-			this.cancelButton.Text = "Cancel";
+			this.cancelButton.Text = "取消";
 			this.cancelButton.UseVisualStyleBackColor = true;
 			this.okButton.DialogResult = DialogResult.OK;
 			this.okButton.Location = new Point(164, 198);
 			this.okButton.Name = "okButton";
 			this.okButton.Size = new Size(75, 23);
 			this.okButton.TabIndex = 5;
-			this.okButton.Text = "OK";
+			this.okButton.Text = "确定";
 			this.okButton.UseVisualStyleBackColor = true;
 			this.colorDialog.AnyColor = true;
 			this.colorDialog.FullOpen = true;
@@ -261,7 +263,7 @@ namespace SDRSharp.PanView
 			base.Name = "GradientDialog";
 			base.ShowInTaskbar = false;
 			base.StartPosition = FormStartPosition.CenterParent;
-			this.Text = "Gradient Editor";
+			this.Text = "渐变编辑器";
 			((ISupportInitialize)this.gradientPictureBox).EndInit();
 			base.ResumeLayout(false);
 		}

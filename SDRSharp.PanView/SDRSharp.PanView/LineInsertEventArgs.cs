@@ -18,7 +18,7 @@ namespace SDRSharp.PanView
 
 		public unsafe LineInsertEventArgs(int* rgbBuffer, int length)
 		{
-			rgbBuffer = this.RgbBuffer;
+			this.RgbBuffer = rgbBuffer;
 			this.Length = length;
 		}
 	}
