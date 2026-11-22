@@ -4463,7 +4463,13 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 				return;
 			}
-			stringBuilder.Append("，正在接收，信号").Append(this.DescribeCurrentSignalStatus());
+			stringBuilder.Append("，正在接收");
+			string rds = this.DescribeRdsMetadata();
+			if (rds != null)
+			{
+				stringBuilder.Append("，").Append(rds);
+			}
+			stringBuilder.Append("，信号").Append(this.DescribeCurrentSignalStatus());
 			double sampleRate = this.GetInputSampleRateForStatus();
 			if (sampleRate > 0.0)
 			{
@@ -4492,6 +4498,68 @@ namespace SDRSharp
 				stringBuilder.Append("，已静音");
 			}
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+		}
+
+		/// <summary>
+		/// WFM 的 RDS 电台名与 RadioText。只在信息有效时返回文本；
+		/// 无 RDS、非 WFM 或数据尚未同步时保持 F2 原样，不额外制造噪音。
+		/// </summary>
+		private string DescribeRdsMetadata()
+		{
+			if (this._vfo == null || this._vfo.DetectorType != DetectorType.WFM)
+			{
+				return null;
+			}
+			string stationName = MainForm.NormalizeRdsText(this._vfo.RdsStationName);
+			string stationText = MainForm.NormalizeRdsText(this._vfo.RdsStationText);
+			if (string.IsNullOrEmpty(stationName) && string.IsNullOrEmpty(stationText))
+			{
+				return null;
+			}
+			StringBuilder stringBuilder = new StringBuilder();
+			if (!string.IsNullOrEmpty(stationName))
+			{
+				stringBuilder.Append("电台 ").Append(stationName);
+			}
+			if (!string.IsNullOrEmpty(stationText) && !string.Equals(stationText, stationName, StringComparison.OrdinalIgnoreCase))
+			{
+				if (stringBuilder.Length > 0)
+				{
+					stringBuilder.Append("，");
+				}
+				stringBuilder.Append("RDS 文本 ").Append(stationText);
+			}
+			return stringBuilder.ToString();
+		}
+
+		/// <summary>
+		/// RDS 的 8 字符电台名常带填充空格，RadioText 也可能含连续控制字符。
+		/// 播报前统一压成一个空格并去掉首尾空白。
+		/// </summary>
+		private static string NormalizeRdsText(string text)
+		{
+			if (string.IsNullOrEmpty(text))
+			{
+				return null;
+			}
+			StringBuilder stringBuilder = new StringBuilder(text.Length);
+			bool pendingSpace = false;
+			for (int i = 0; i < text.Length; i++)
+			{
+				char c = text[i];
+				if (char.IsWhiteSpace(c) || char.IsControl(c))
+				{
+					pendingSpace = stringBuilder.Length > 0;
+					continue;
+				}
+				if (pendingSpace)
+				{
+					stringBuilder.Append(' ');
+					pendingSpace = false;
+				}
+				stringBuilder.Append(c);
+			}
+			return stringBuilder.Length > 0 ? stringBuilder.ToString() : null;
 		}
 
 		private string DescribeCurrentSignalStatus()
