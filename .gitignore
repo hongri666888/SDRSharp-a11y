@@ -1,0 +1,14 @@
+# 构建产物
+bin/
+obj/
+
+# NuGet 还原目录
+packages/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# 测试输出
+TestResults/
