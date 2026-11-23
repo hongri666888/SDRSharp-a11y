@@ -156,7 +156,7 @@ namespace SDRSharp
 
 		private ComboBox stepSizeComboBox;
 
-		private NumericUpDown filterBandwidthNumericUpDown;
+		private MainForm.BandwidthNumericUpDown filterBandwidthNumericUpDown;
 
 		private Label label1;
 
@@ -547,6 +547,17 @@ namespace SDRSharp
 
 		private bool _initializing;
 
+		private bool _applyingModeState;
+
+		private bool _bandwidthUserAdjusted;
+
+		/// <summary>
+		/// 切模式时收紧带宽上限会让 NumericUpDown 自动把当前宽带值钳下来，
+		/// 那是一次假变更（真正目标值随后由 SetModeState 写入），
+		/// 这里屏蔽它向 VFO / 瀑布 / 频谱的传播，避免瞬态错误带宽。
+		/// </summary>
+		private bool _suppressBandwidthSync;
+
 		private int _oldTopSplitterPosition = 200;
 
 		private int _oldBottomSplitterPosition = 200;
@@ -699,11 +710,11 @@ namespace SDRSharp
 			{
 				if ((decimal)value <= this.filterBandwidthNumericUpDown.Maximum)
 				{
-					this.filterBandwidthNumericUpDown.Value = value;
+					this.filterBandwidthNumericUpDown.SetBandwidth(value);
 				}
 				else
 				{
-					this.filterBandwidthNumericUpDown.Value = this.filterBandwidthNumericUpDown.Maximum;
+					this.filterBandwidthNumericUpDown.SetBandwidth((int)this.filterBandwidthNumericUpDown.Maximum);
 				}
 			}
 		}
@@ -1363,7 +1374,7 @@ namespace SDRSharp
 			this.label18 = new Label();
 			this.label15 = new Label();
 			this.squelchNumericUpDown = new NumericUpDown();
-			this.filterBandwidthNumericUpDown = new NumericUpDown();
+			this.filterBandwidthNumericUpDown = new MainForm.BandwidthNumericUpDown();
 			this.label1 = new Label();
 			this.label5 = new Label();
 			this.filterOrderNumericUpDown = new NumericUpDown();
@@ -1866,7 +1877,7 @@ namespace SDRSharp
 			});
 			this.filterBandwidthNumericUpDown.Name = "filterBandwidthNumericUpDown";
 			this.filterBandwidthNumericUpDown.Size = new Size(105, 20);
-			this.filterBandwidthNumericUpDown.TabIndex = 2;
+			this.filterBandwidthNumericUpDown.TabIndex = 1;
 			this.filterBandwidthNumericUpDown.TextAlign = HorizontalAlignment.Right;
 			this.filterBandwidthNumericUpDown.ThousandsSeparator = true;
 			this.filterBandwidthNumericUpDown.Value = new decimal(new int[4]
@@ -1921,7 +1932,7 @@ namespace SDRSharp
 			});
 			this.filterOrderNumericUpDown.Name = "filterOrderNumericUpDown";
 			this.filterOrderNumericUpDown.Size = new Size(108, 20);
-			this.filterOrderNumericUpDown.TabIndex = 3;
+			this.filterOrderNumericUpDown.TabIndex = 2;
 			this.filterOrderNumericUpDown.TextAlign = HorizontalAlignment.Right;
 			this.filterOrderNumericUpDown.ThousandsSeparator = true;
 			this.filterOrderNumericUpDown.Value = new decimal(new int[4]
@@ -1970,17 +1981,17 @@ namespace SDRSharp
 			this.filterTypeComboBox.FormattingEnabled = true;
 			this.filterTypeComboBox.Items.AddRange(new object[6]
 			{
-				"汉明",
-				"布莱克曼",
-				"布莱克曼-哈里斯 4",
-				"布莱克曼-哈里斯 7",
-				"汉宁-泊松",
-				"Youssef"
+				"汉明窗",
+				"布莱克曼窗",
+				"布莱克曼-哈里斯 4 项窗",
+				"布莱克曼-哈里斯 7 项窗",
+				"汉宁-泊松窗",
+				"优素福窗"
 			});
 			this.filterTypeComboBox.Location = new Point(56, 133);
 			this.filterTypeComboBox.Name = "filterTypeComboBox";
 			this.filterTypeComboBox.Size = new Size(166, 21);
-			this.filterTypeComboBox.TabIndex = 1;
+			this.filterTypeComboBox.TabIndex = 3;
 			this.filterTypeComboBox.SelectedIndexChanged += this.filterTypeComboBox_SelectedIndexChanged;
 			this.label16.Anchor = AnchorStyles.Left;
 			this.label16.AutoSize = true;
@@ -2093,20 +2104,20 @@ namespace SDRSharp
 			this.sampleRateComboBox.FormattingEnabled = true;
 			this.sampleRateComboBox.Items.AddRange(new object[14]
 			{
-				"8000 sample/sec",
-				"11025 sample/sec",
-				"16000 sample/sec",
-				"22050 sample/sec",
-				"24000 sample/sec",
-				"32000 sample/sec",
-				"44100 sample/sec",
-				"48000 sample/sec",
-				"80000 sample/sec",
-				"96000 sample/sec",
-				"120000 sample/sec",
-				"125000 sample/sec",
-				"150000 sample/sec",
-				"192000 sample/sec"
+				"8 千样本每秒",
+				"11点025 千样本每秒",
+				"16 千样本每秒",
+				"22点05 千样本每秒",
+				"24 千样本每秒",
+				"32 千样本每秒",
+				"44点1 千样本每秒",
+				"48 千样本每秒",
+				"80 千样本每秒",
+				"96 千样本每秒",
+				"120 千样本每秒",
+				"125 千样本每秒",
+				"150 千样本每秒",
+				"192 千样本每秒"
 			});
 			this.sampleRateComboBox.Location = new Point(92, 6);
 			this.sampleRateComboBox.Name = "sampleRateComboBox";
@@ -2413,13 +2424,13 @@ namespace SDRSharp
 			this.fftWindowComboBox.FormattingEnabled = true;
 			this.fftWindowComboBox.Items.AddRange(new object[7]
 			{
-				"无",
-				"汉明",
-				"布莱克曼",
-				"布莱克曼-哈里斯 4",
-				"布莱克曼-哈里斯 7",
-				"汉宁-泊松",
-				"Youssef"
+				"矩形窗（无）",
+				"汉明窗",
+				"布莱克曼窗",
+				"布莱克曼-哈里斯 4 项窗",
+				"布莱克曼-哈里斯 7 项窗",
+				"汉宁-泊松窗",
+				"优素福窗"
 			});
 			this.fftWindowComboBox.Location = new Point(92, 30);
 			this.fftWindowComboBox.Name = "fftWindowComboBox";
@@ -2659,7 +2670,7 @@ namespace SDRSharp
 			this.fftOffsetTrackBar.Name = "fftOffsetTrackBar";
 			this.fftOffsetTrackBar.Orientation = Orientation.Vertical;
 			this.fftOffsetTrackBar.Size = new Size(45, 154);
-			this.fftOffsetTrackBar.TabIndex = 3;
+			this.fftOffsetTrackBar.TabIndex = 2;
 			this.fftOffsetTrackBar.TickStyle = TickStyle.Both;
 			this.fftOffsetTrackBar.Scroll += this.fftOffsetTrackBar_Scroll;
 			this.fftRangeTrackBar.Anchor = (AnchorStyles.Top | AnchorStyles.Bottom);
@@ -2670,7 +2681,7 @@ namespace SDRSharp
 			this.fftRangeTrackBar.Name = "fftRangeTrackBar";
 			this.fftRangeTrackBar.Orientation = Orientation.Vertical;
 			this.fftRangeTrackBar.Size = new Size(45, 151);
-			this.fftRangeTrackBar.TabIndex = 2;
+			this.fftRangeTrackBar.TabIndex = 3;
 			this.fftRangeTrackBar.TickStyle = TickStyle.Both;
 			this.fftRangeTrackBar.Value = 13;
 			this.fftRangeTrackBar.Scroll += this.fftRangeTrackBar_Scroll;
@@ -2966,7 +2977,7 @@ namespace SDRSharp
 			this.toggleMenuButton.Location = new Point(3, 10);
 			this.toggleMenuButton.Name = "toggleMenuButton";
 			this.toggleMenuButton.Size = new Size(30, 30);
-			this.toggleMenuButton.TabIndex = 0;
+			this.toggleMenuButton.TabIndex = 6;
 			this.toggleMenuButton.Click += this.toggleMenuButton_Click;
 			this.muteButton.Anchor = AnchorStyles.None;
 			this.muteButton.FlatAppearance.BorderSize = 0;
@@ -2988,7 +2999,7 @@ namespace SDRSharp
 			this.vfoFrequencyEdit.Name = "vfoFrequencyEdit";
 			this.vfoFrequencyEdit.Size = new Size(274, 25);
 			this.vfoFrequencyEdit.StepSize = 0;
-			this.vfoFrequencyEdit.TabIndex = 5;
+			this.vfoFrequencyEdit.TabIndex = 0;
 			this.vfoFrequencyEdit.FrequencyChanged += this.vfoFrequencyEdit_FrequencyChanged;
 			this.vfoFrequencyEdit.FrequencyChanging += this.vfoFrequencyEdit_FrequencyChanging;
 			this.tuningStyleButton.Anchor = AnchorStyles.Left;
@@ -2998,7 +3009,7 @@ namespace SDRSharp
 			this.tuningStyleButton.Location = new Point(576, 10);
 			this.tuningStyleButton.Name = "tuningStyleButton";
 			this.tuningStyleButton.Size = new Size(30, 30);
-			this.tuningStyleButton.TabIndex = 6;
+			this.tuningStyleButton.TabIndex = 5;
 			this.tuningStyleButton.Click += this.centerButton_Click;
 			this.logoPictureBox.Anchor = AnchorStyles.Right;
 			this.logoPictureBox.Cursor = Cursors.Hand;
@@ -3188,6 +3199,13 @@ namespace SDRSharp
 			SDRSharp.FrequencyEdit.FrequencyEdit.FirstFocusHint = this._accessibilityAnnouncer.FirstFocusHint;
 			ZdsrSpeech.TryInitialize();
 			this.ApplyControlAccessibleNames();
+			this.UpdateBandwidthAccessibleDescription();
+			this.filterBandwidthNumericUpDown.KeyDown -= this.filterBandwidthNumericUpDown_UserInput;
+			this.filterBandwidthNumericUpDown.MouseDown -= this.filterBandwidthNumericUpDown_UserInput;
+			this.filterBandwidthNumericUpDown.MouseWheel -= this.filterBandwidthNumericUpDown_UserInput;
+			this.filterBandwidthNumericUpDown.KeyDown += this.filterBandwidthNumericUpDown_UserInput;
+			this.filterBandwidthNumericUpDown.MouseDown += this.filterBandwidthNumericUpDown_UserInput;
+			this.filterBandwidthNumericUpDown.MouseWheel += this.filterBandwidthNumericUpDown_UserInput;
 			this.ApplySpeechFrequencyResolution();
 			base.Activated += this.MainForm_Activated;
 		}
@@ -3239,13 +3257,14 @@ namespace SDRSharp
 				// 滤波器与解调相关
 				this.filterTypeComboBox.AccessibleName = "滤波器类型";
 				this.filterBandwidthNumericUpDown.AccessibleName = "带宽";
+				this.UpdateBandwidthAccessibleDescription();
 				this.filterOrderNumericUpDown.AccessibleName = "滤波器阶数";
 				this.useSquelchCheckBox.AccessibleName = "启用静噪";
 				this.squelchNumericUpDown.AccessibleName = "静噪阈值";
 				this.stepSizeComboBox.AccessibleName = "步进";
 				this.frequencyShiftCheckBox.AccessibleName = "频移开关";
-				this.frequencyShiftNumericUpDown.AccessibleName = "频移";
-				this.cwShiftNumericUpDown.AccessibleName = "CW 频移";
+				this.frequencyShiftNumericUpDown.AccessibleName = "频移，赫";
+				this.cwShiftNumericUpDown.AccessibleName = "CW 频移，赫";
 				this.swapIQCheckBox.AccessibleName = "交换 I 和 Q";
 				this.correctIQCheckBox.AccessibleName = "IQ 校正";
 				this.snapFrequencyCheckBox.AccessibleName = "对齐网格";
@@ -3264,7 +3283,7 @@ namespace SDRSharp
 				// 频谱显示
 				this.viewComboBox.AccessibleName = "视图";
 				this.fftWindowComboBox.AccessibleName = "窗函数";
-				this.fftResolutionComboBox.AccessibleName = "分辨率";
+				this.fftResolutionComboBox.AccessibleName = "FFT 分辨率，单位点";
 				this.markPeaksCheckBox.AccessibleName = "标记峰值";
 				this.useTimestampsCheckBox.AccessibleName = "时间标记";
 				this.gradientButton.AccessibleName = "选择渐变";
@@ -3721,6 +3740,12 @@ namespace SDRSharp
 					case Keys.PageDown:
 						this.AdjustFrontendGain(-1);
 						return true;
+					case Keys.Home:
+						this.AdjustBandwidthForKeyboard(1);
+						return true;
+					case Keys.End:
+						this.AdjustBandwidthForKeyboard(-1);
+						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
 						return true;
@@ -3868,6 +3893,34 @@ namespace SDRSharp
 			this._accessibilityAnnouncer.Announce("音量 " + next, false);
 		}
 
+		/// <summary>
+		/// Ctrl+Shift+Home / End：按当前带宽约 10% 调整，至少 10 赫，并保证结果可播报。
+		/// Home 增大、End 减小；最终仍受当前解调模式允许的最小值和最大值限制。
+		/// </summary>
+		private void AdjustBandwidthForKeyboard(int direction)
+		{
+			if (this.filterBandwidthNumericUpDown == null)
+			{
+				this._accessibilityAnnouncer.Announce("带宽不可用", false);
+				return;
+			}
+			int current = this.FilterBandwidth;
+			int minimum = (int)this.filterBandwidthNumericUpDown.Minimum;
+			int maximum = (int)this.filterBandwidthNumericUpDown.Maximum;
+			int delta = Math.Max(10, (int)Math.Round((double)current * 0.1 / 10.0) * 10);
+			int next = Math.Max(minimum, Math.Min(maximum, current + direction * delta));
+			if (next != current)
+			{
+				this.FilterBandwidth = next;
+				this._bandwidthUserAdjusted = true;
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT BANDWIDTH dir=" + direction + " current=" + current + " next=" + next + " min=" + minimum + " max=" + maximum);
+			}
+			this._accessibilityAnnouncer.Announce("带宽 " + MainForm.FormatBandwidth(next), false);
+		}
+
 		private void AdjustFrontendGain(int direction)
 		{
 			IFrontendGainControl gainControl = this._frontendController as IFrontendGainControl;
@@ -3887,7 +3940,7 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("射频增益未调整，" + failureReason, false);
 				return;
 			}
-			string gainText = (gainTenthsDb / 10.0).ToString("0.#", CultureInfo.InvariantCulture);
+			string gainText = (gainTenthsDb / 10.0).ToString("0.#", CultureInfo.InvariantCulture).Replace(".", "点");
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT GAIN dir=" + direction + " gain_db10=" + gainTenthsDb);
@@ -4245,7 +4298,7 @@ namespace SDRSharp
 			}
 			if (seconds < 10.0)
 			{
-				return "约 " + seconds.ToString("0.0", CultureInfo.InvariantCulture) + " 秒前";
+				return "约 " + seconds.ToString("0.0", CultureInfo.InvariantCulture).Replace(".", "点") + " 秒前";
 			}
 			return "约 " + Math.Round(seconds).ToString(CultureInfo.InvariantCulture) + " 秒前";
 		}
@@ -4254,7 +4307,7 @@ namespace SDRSharp
 		{
 			if (seconds < 10.0)
 			{
-				return seconds.ToString("0.0", CultureInfo.InvariantCulture) + " 秒";
+				return seconds.ToString("0.0", CultureInfo.InvariantCulture).Replace(".", "点") + " 秒";
 			}
 			return Math.Round(seconds).ToString(CultureInfo.InvariantCulture) + " 秒";
 		}
@@ -4634,20 +4687,7 @@ namespace SDRSharp
 			}
 			if (this.SourceIsSoundCard && this.sampleRateComboBox != null)
 			{
-				string text = this.sampleRateComboBox.Text;
-				if (!string.IsNullOrEmpty(text))
-				{
-					int space = text.IndexOf(' ');
-					if (space > 0)
-					{
-						text = text.Substring(0, space);
-					}
-					double sampleRate;
-					if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out sampleRate))
-					{
-						return sampleRate;
-					}
-				}
+				return MainForm.ParseSampleRate(this.sampleRateComboBox.Text);
 			}
 			return 0.0;
 		}
@@ -4669,15 +4709,43 @@ namespace SDRSharp
 
 		private static string FormatSampleRate(double sampleRate)
 		{
-			if (sampleRate >= 1000000.0)
+			long roundedRate = (long)Math.Round(sampleRate);
+			if (roundedRate >= 1000000L)
 			{
-				return (sampleRate / 1000000.0).ToString("0.###", CultureInfo.InvariantCulture) + " 兆样本每秒";
+				return MainForm.FormatScaledValue(roundedRate, 1000000L, 6, "兆样本每秒");
 			}
-			if (sampleRate >= 1000.0)
+			if (roundedRate >= 1000L)
 			{
-				return (sampleRate / 1000.0).ToString("0.###", CultureInfo.InvariantCulture) + " 千样本每秒";
+				return MainForm.FormatScaledValue(roundedRate, 1000L, 3, "千样本每秒");
 			}
-			return Math.Round(sampleRate).ToString(CultureInfo.InvariantCulture) + " 样本每秒";
+			return roundedRate.ToString(CultureInfo.InvariantCulture) + " 样本每秒";
+		}
+
+		private static double ParseSampleRate(string text)
+		{
+			if (string.IsNullOrEmpty(text))
+			{
+				return 0.0;
+			}
+			string normalized = text.Trim().Replace("点", ".");
+			Match match = Regex.Match(normalized, "^([0-9]+(?:\\.[0-9]+)?)\\s*(样本每秒|千样本每秒|兆样本每秒|sample/sec|ksample/sec|Msample/sec)$", RegexOptions.IgnoreCase);
+			if (!match.Success)
+			{
+				double rawValue;
+				return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out rawValue) ? rawValue : 0.0;
+			}
+			double value = double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+			switch (match.Groups[2].Value.ToLowerInvariant())
+			{
+			case "千样本每秒":
+			case "ksample/sec":
+				return value * 1000.0;
+			case "兆样本每秒":
+			case "msample/sec":
+				return value * 1000000.0;
+			default:
+				return value;
+			}
 		}
 
 		/// <summary>当前解调模式，取已选中的模式按钮的名字（"NFM 窄带调频"这种）。没选中返回 null。</summary>
@@ -4761,19 +4829,32 @@ namespace SDRSharp
 			return null;
 		}
 
-		/// <summary>带宽按千赫念，不足 1 千赫按赫兹念——"带宽 10000"这种没有单位的数字听不懂。</summary>
+		/// <summary>带宽按量级念：不足 1 千赫用赫，1 兆赫以下用千赫，否则用兆赫。</summary>
 		private static string FormatBandwidth(int hertz)
 		{
 			if (hertz < 1000)
 			{
-				return hertz + " 赫兹";
+				return hertz + " 赫";
 			}
-			double num = (double)hertz / 1000.0;
-			if (Math.Abs(num - Math.Round(num)) < 0.05)
+			if (hertz < 1000000)
 			{
-				return ((int)Math.Round(num)) + " 千赫";
+				return MainForm.FormatScaledValue(hertz, 1000L, 3, "千赫");
 			}
-			return num.ToString("0.0", CultureInfo.InvariantCulture) + " 千赫";
+			return MainForm.FormatScaledValue(hertz, 1000000L, 6, "兆赫");
+		}
+
+		private static string FormatScaledValue(long value, long unit, int fractionDigits, string unitName)
+		{
+			long whole = value / unit;
+			long fraction = value % unit;
+			if (fraction == 0)
+			{
+				return whole + " " + unitName;
+			}
+			string fractionText = fraction.ToString(CultureInfo.InvariantCulture)
+				.PadLeft(fractionDigits, '0')
+				.TrimEnd('0');
+			return whole + "点" + fractionText + " " + unitName;
 		}
 
 		/// <summary>F1：把可用快捷键整体念一遍。盲人没法"看菜单发现"按键，只能靠这个。</summary>
@@ -4799,6 +4880,7 @@ namespace SDRSharp
 				text += "进入对应区域后可按 F1 听该区域的详细操作。";
 			}
 			text += "全局频率快捷键：Ctrl 加 Shift 加上下键调谐频率，Ctrl 加 Shift 加左右键调整频率步进。";
+			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
 			text += "F3 增大音量，F4 减小音量。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
@@ -4959,7 +5041,15 @@ namespace SDRSharp
 			this._modeStates[DetectorType.RAW] = Utils.GetIntArraySetting("rawState", MainForm._defaultRAWState);
 			ThreadPool.QueueUserWorkItem(this.TuneThreadProc);
 			string stringSetting = Utils.GetStringSetting("stepSizes", "1 Hz,10 Hz,100 Hz,500 Hz,1 kHz,2.5 kHz,5 kHz,6.25 kHz,7.5 kHz,8.33 kHz,9 kHz,10 kHz,12.5 kHz,15 kHz,20 kHz,25 kHz,30 kHz,50 kHz,100 kHz,150 kHz,200 kHz,250 kHz,300 kHz,350 kHz,400 kHz,450 kHz,500 kHz");
-			this.stepSizeComboBox.Items.AddRange(stringSetting.Split(','));
+			string[] configuredSteps = stringSetting.Split(',');
+			string[] localizedSteps = new string[configuredSteps.Length];
+			for (int i = 0; i < configuredSteps.Length; i++)
+			{
+				string item = configuredSteps[i].Trim();
+				int stepHz = MainForm.ParseStepSize(item);
+				localizedSteps[i] = (stepHz > 0) ? MainForm.FormatBandwidth(stepHz) : item;
+			}
+			this.stepSizeComboBox.Items.AddRange(localizedSteps);
 			this._tuningStyle = (TuningStyle)Utils.GetIntSetting("tuningStyle", 0);
 			int num = 0;
 			int num2 = -1;
@@ -5039,7 +5129,8 @@ namespace SDRSharp
 			this._vfo.Muted = Utils.GetBooleanSetting("AudioIsMuted");
 			this.UpdateMuteButton();
 			this.latencyNumericUpDown.Value = Utils.GetIntSetting("latency", 100);
-			this.sampleRateComboBox.Text = Utils.GetStringSetting("sampleRate", "48000 sample/sec");
+			double configuredAudioSampleRate = MainForm.ParseSampleRate(Utils.GetStringSetting("sampleRate", "48000 sample/sec"));
+			this.sampleRateComboBox.Text = MainForm.FormatSampleRate((configuredAudioSampleRate > 0.0) ? configuredAudioSampleRate : 48000.0);
 			base.WindowState = (FormWindowState)Utils.GetIntSetting("windowState", 0);
 			this._usableSpectrumWidth = Utils.GetIntSetting("spectrumWidth", 48000);
 			this.spectrumAnalyzer.SpectrumWidth = this._usableSpectrumWidth;
@@ -5125,8 +5216,8 @@ namespace SDRSharp
 					this.LoadSource(key, text, 0);
 				}
 			}
-			this.iqSourceComboBox.Items.Add("IQ File (*.wav)");
-			this.iqSourceComboBox.Items.Add("IQ from Sound Card");
+			this.iqSourceComboBox.Items.Add("IQ 文件（*.wav）");
+			this.iqSourceComboBox.Items.Add("声卡 IQ 输入");
 			this._waveFile = Utils.GetStringSetting("waveFile", string.Empty);
 			int intSetting = Utils.GetIntSetting("iqSource", this.iqSourceComboBox.Items.Count - 1);
 			this.iqSourceComboBox.SelectedIndex = ((intSetting < this.iqSourceComboBox.Items.Count) ? intSetting : (this.iqSourceComboBox.Items.Count - 1));
@@ -5141,6 +5232,8 @@ namespace SDRSharp
 			this.menuSpacerPanel.Visible = visible;
 			this.rightTableLayoutPanel.Visible = visible;
 			this._tooltip.SetToolTip(this.toggleMenuButton, "菜单");
+			this.RestoreCurrentModeBandwidth();
+			this._bandwidthUserAdjusted = false;
 			this._initializing = false;
 		}
 
@@ -5246,6 +5339,10 @@ namespace SDRSharp
 			{
 				return;
 			}
+			if (!this._bandwidthUserAdjusted)
+			{
+				this.RestoreCurrentModeBandwidth();
+			}
 			if (!Utils.GetBooleanSetting("A11y.AutoStart", true))
 			{
 				return;
@@ -5294,6 +5391,10 @@ namespace SDRSharp
 			if (this._terminated)
 			{
 				return;
+			}
+			if (!this._bandwidthUserAdjusted)
+			{
+				this.RestoreCurrentModeBandwidth();
 			}
 			string text = "已开始接收";
 			try
@@ -5378,6 +5479,10 @@ namespace SDRSharp
 			foreach (ISharpPlugin value in this._sharpPlugins.Values)
 			{
 				value.Close();
+			}
+			if (!this._bandwidthUserAdjusted)
+			{
+				this.RestoreCurrentModeBandwidth();
 			}
 			this._modeStates[this._vfo.DetectorType] = this.GetModeState();
 			Utils.SaveSetting("spectrumAnalyzer.attack", (float)this.sAttackTrackBar.Value / (float)this.sAttackTrackBar.Maximum);
@@ -5904,12 +6009,15 @@ namespace SDRSharp
 				if (refreshSource && !this._initializing)
 				{
 					num = ((ISoundcardController)this._frontendController).SampleRateHint;
-					this.sampleRateComboBox.Text = num + " sample/sec";
+					this.sampleRateComboBox.Text = MainForm.FormatSampleRate(num);
 				}
 				else
 				{
-					Match match = Regex.Match(this.sampleRateComboBox.Text, "([0-9\\.]+)", RegexOptions.IgnoreCase);
-					num = ((!match.Success) ? 48000.0 : double.Parse(match.Groups[1].Value));
+					num = MainForm.ParseSampleRate(this.sampleRateComboBox.Text);
+					if (num <= 0.0)
+					{
+						num = 48000.0;
+					}
 				}
 				this._streamControl.OpenSoundDevice(audioDevice2.Index, audioDevice.Index, num, (int)this.latencyNumericUpDown.Value);
 			}
@@ -6059,13 +6167,7 @@ namespace SDRSharp
 
 		private double GetAudioInputSampleRate()
 		{
-			double result = 0.0;
-			Match match = Regex.Match(this.sampleRateComboBox.Text, "([0-9\\.]+)", RegexOptions.IgnoreCase);
-			if (match.Success)
-			{
-				result = double.Parse(match.Groups[1].Value);
-			}
-			return result;
+			return MainForm.ParseSampleRate(this.sampleRateComboBox.Text);
 		}
 
 		private void audioGainTrackBar_ValueChanged(object sender, EventArgs e)
@@ -6459,10 +6561,47 @@ namespace SDRSharp
 
 		private void filterBandwidthNumericUpDown_ValueChanged(object sender, EventArgs e)
 		{
-			this._vfo.Bandwidth = (int)this.filterBandwidthNumericUpDown.Value;
-			this.waterfall.FilterBandwidth = this._vfo.Bandwidth;
-			this.spectrumAnalyzer.FilterBandwidth = this._vfo.Bandwidth;
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("BANDWIDTH VALUE ui=" + this.filterBandwidthNumericUpDown.Value + " mode=" + this._vfo.DetectorType + " init=" + (this._initializing ? "1" : "0") + " applying=" + (this._applyingModeState ? "1" : "0") + " user=" + (this._bandwidthUserAdjusted ? "1" : "0"));
+			}
+			if (this._suppressBandwidthSync)
+			{
+				// 上限收紧引发的自动钳位，不是真实带宽变更；目标值由 SetModeState 写入。
+				return;
+			}
+			this.ApplyBandwidthToViews();
+		}
+
+		/// <summary>
+		/// 把控件当前带宽同步到 VFO / 瀑布 / 频谱，并通知无障碍层。
+		/// 幂等：可在模式切换后强制调用一次，确保钳位被抑制时三者不会失步。
+		/// </summary>
+		private void ApplyBandwidthToViews()
+		{
+			int bandwidth = (int)this.filterBandwidthNumericUpDown.Value;
+			this._vfo.Bandwidth = bandwidth;
+			this.waterfall.FilterBandwidth = bandwidth;
+			this.spectrumAnalyzer.FilterBandwidth = bandwidth;
 			this.NotifyPropertyChanged("FilterBandwidth");
+			this.UpdateBandwidthAccessibleDescription();
+		}
+
+		private void filterBandwidthNumericUpDown_UserInput(object sender, EventArgs e)
+		{
+			if (!this._initializing && !this._applyingModeState)
+			{
+				this._bandwidthUserAdjusted = true;
+			}
+		}
+
+		private void UpdateBandwidthAccessibleDescription()
+		{
+			if (this.filterBandwidthNumericUpDown == null)
+			{
+				return;
+			}
+			this.filterBandwidthNumericUpDown.AccessibleDescription = "当前 " + MainForm.FormatBandwidth(this.FilterBandwidth) + "，用上下方向键调整";
 		}
 
 		private void filterOrderNumericUpDown_ValueChanged(object sender, EventArgs e)
@@ -6602,9 +6741,24 @@ namespace SDRSharp
 			}
 			this._vfo.RdsReset();
 			this.UpdateVFOSource();
-			this.UpdateFilterBandwidth();
+			// 收紧上限会让当前宽带值被自动钳位，那是假变更；真正目标带宽紧接着由
+			// SetModeState 写入，这里只屏蔽钳位向 VFO/瀑布/频谱的传播。
+			bool suppressBandwidthSync = this._suppressBandwidthSync;
+			this._suppressBandwidthSync = true;
+			try
+			{
+				this.UpdateFilterBandwidth();
+			}
+			finally
+			{
+				this._suppressBandwidthSync = suppressBandwidthSync;
+			}
 			int[] modeState = this._modeStates[target];
 			this.SetModeState(modeState);
+			// 钳位被抑制后，若目标带宽恰好等于钳位值，ValueChanged 不会触发，
+			// 这里显式同步一次，避免 VFO / 瀑布 / 频谱停留在上一个模式的带宽。
+			this.ApplyBandwidthToViews();
+			this._bandwidthUserAdjusted = false;
 			// 同一轮消息里，滤波器的图形控件可能按旧带宽回写一次，把刚设好的值顶掉。
 			// 这里在消息处理完之后再压实一次，保证切完就是该模式自己的带宽。
 			int wantedBandwidth = Math.Min(modeState[0], (int)this.filterBandwidthNumericUpDown.Maximum);
@@ -6723,28 +6877,62 @@ namespace SDRSharp
 		private static int ParseStepSize(string s)
 		{
 			int result = 0;
-			Match match = Regex.Match(s, "([0-9\\.]+) ([kMG]?)Hz", RegexOptions.IgnoreCase);
+			if (string.IsNullOrEmpty(s))
+			{
+				return 0;
+			}
+			Match match = Regex.Match(s.Trim().Replace("点", "."), "^([0-9]+(?:\\.[0-9]+)?)\\s*(赫兹|赫|千赫兹|千赫|兆赫兹|兆赫|吉赫兹|吉赫|Hz|kHz|MHz|GHz)$", RegexOptions.IgnoreCase);
 			if (match.Success)
 			{
-				int num;
-				switch (match.Groups[2].Value.ToLower())
+				long multiplier;
+				switch (match.Groups[2].Value.ToLowerInvariant())
 				{
+				case "赫兹":
+				case "赫":
+				case "hz":
+					multiplier = 1L;
+					break;
+				case "千赫兹":
+				case "千赫":
+				case "khz":
+					multiplier = 1000L;
+					break;
+				case "兆赫兹":
+				case "兆赫":
+				case "mhz":
+					multiplier = 1000000L;
+					break;
+				case "吉赫兹":
+				case "吉赫":
+				case "ghz":
+					multiplier = 1000000000L;
+					break;
 				default:
-					num = 1;
-					break;
-				case "k":
-					num = 1000;
-					break;
-				case "m":
-					num = 1000000;
-					break;
-				case "g":
-					num = 1000000000;
-					break;
+					return 0;
 				}
-				result = (int)(double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * (double)num);
+				result = (int)Math.Round(double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * (double)multiplier);
 			}
 			return result;
+		}
+
+		private static bool TryParseBandwidthInput(string text, out int hertz)
+		{
+			hertz = MainForm.ParseStepSize(text);
+			if (hertz > 0)
+			{
+				return true;
+			}
+			if (string.IsNullOrEmpty(text))
+			{
+				return false;
+			}
+			double rawValue;
+			if (!double.TryParse(text.Trim().Replace("点", "."), NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out rawValue))
+			{
+				return false;
+			}
+			hertz = (int)Math.Round(rawValue);
+			return hertz >= 0;
 		}
 
 		private bool SetStepSize(int stepSize)
@@ -6797,6 +6985,14 @@ namespace SDRSharp
 
 		private void panview_BandwidthChanged(object sender, BandwidthEventArgs e)
 		{
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("BANDWIDTH PANVIEW requested=" + e.Bandwidth + " mode=" + this._vfo.DetectorType + " init=" + (this._initializing ? "1" : "0") + " applying=" + (this._applyingModeState ? "1" : "0"));
+			}
+			if (!this._initializing && !this._applyingModeState)
+			{
+				this._bandwidthUserAdjusted = true;
+			}
 			if ((decimal)e.Bandwidth < this.filterBandwidthNumericUpDown.Minimum)
 			{
 				e.Bandwidth = (int)this.filterBandwidthNumericUpDown.Minimum;
@@ -6805,7 +7001,7 @@ namespace SDRSharp
 			{
 				e.Bandwidth = (int)this.filterBandwidthNumericUpDown.Maximum;
 			}
-			this.filterBandwidthNumericUpDown.Value = e.Bandwidth;
+			this.filterBandwidthNumericUpDown.SetBandwidth(e.Bandwidth);
 		}
 
 		private void frontendGuiButton_Click(object sender, EventArgs e)
@@ -6870,28 +7066,36 @@ namespace SDRSharp
 
 		private void SetModeState(int[] state)
 		{
-			this.FilterBandwidth = Math.Min(state[0], (int)this.filterBandwidthNumericUpDown.Maximum);
-			this.FilterOrder = state[1];
-			this.FilterType = (WindowType)state[2];
-			this._configuringSquelch = true;
-			this.SquelchThreshold = state[3];
-			this.SquelchEnabled = (state[4] == 1);
-			this._configuringSquelch = false;
-			this.useSquelchCheckBox_CheckedChanged(null, null);
-			this.CWShift = state[5];
-			this._configuringSnap = true;
-			this.SnapToGrid = (state[6] == 1);
-			this.stepSizeComboBox.SelectedIndex = Math.Min(this.stepSizeComboBox.Items.Count - 1, state[7]);
-			this._configuringSnap = false;
-			this.stepSizeComboBox_SelectedIndexChanged(null, null);
-			this.unityGainCheckBox.Checked = (state[8] == 1);
-			this.unityGainCheckBox_CheckStateChanged(null, null);
-			this.agcCheckBox.Checked = (state[9] == 1);
-			this.agcCheckBox_CheckedChanged(null, null);
-			this.lockCarrierCheckBox.Checked = (state[10] == 1);
-			this.lockCarrierCheckBox_CheckedChanged(null, null);
-			this.useAntiFadingCheckBox.Checked = (state[11] == 1);
-			this.useAntiFadingCheckBox_CheckedChanged(null, null);
+			this._applyingModeState = true;
+			try
+			{
+				this.FilterBandwidth = Math.Min(state[0], (int)this.filterBandwidthNumericUpDown.Maximum);
+				this.FilterOrder = state[1];
+				this.FilterType = (WindowType)state[2];
+				this._configuringSquelch = true;
+				this.SquelchThreshold = state[3];
+				this.SquelchEnabled = (state[4] == 1);
+				this._configuringSquelch = false;
+				this.useSquelchCheckBox_CheckedChanged(null, null);
+				this.CWShift = state[5];
+				this._configuringSnap = true;
+				this.SnapToGrid = (state[6] == 1);
+				this.stepSizeComboBox.SelectedIndex = Math.Min(this.stepSizeComboBox.Items.Count - 1, state[7]);
+				this._configuringSnap = false;
+				this.stepSizeComboBox_SelectedIndexChanged(null, null);
+				this.unityGainCheckBox.Checked = (state[8] == 1);
+				this.unityGainCheckBox_CheckStateChanged(null, null);
+				this.agcCheckBox.Checked = (state[9] == 1);
+				this.agcCheckBox_CheckedChanged(null, null);
+				this.lockCarrierCheckBox.Checked = (state[10] == 1);
+				this.lockCarrierCheckBox_CheckedChanged(null, null);
+				this.useAntiFadingCheckBox.Checked = (state[11] == 1);
+				this.useAntiFadingCheckBox_CheckedChanged(null, null);
+			}
+			finally
+			{
+				this._applyingModeState = false;
+			}
 		}
 
 		/// <summary>
@@ -6911,7 +7115,38 @@ namespace SDRSharp
 			}
 			if (this.FilterBandwidth != wanted)
 			{
-				this.filterBandwidthNumericUpDown.Value = wanted;
+				bool applying = this._applyingModeState;
+				this._applyingModeState = true;
+				try
+				{
+					this.filterBandwidthNumericUpDown.SetBandwidth(wanted);
+				}
+				finally
+				{
+					this._applyingModeState = applying;
+				}
+			}
+		}
+
+		private void RestoreCurrentModeBandwidth()
+		{
+			if (this._vfo == null)
+			{
+				return;
+			}
+			int[] state;
+			if (this._modeStates.TryGetValue(this._vfo.DetectorType, out state) && state != null && state.Length > 0)
+			{
+				if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("BANDWIDTH RESTORE mode=" + this._vfo.DetectorType + " wanted=" + state[0] + " uiBefore=" + this.filterBandwidthNumericUpDown.Value + " maxBefore=" + this.filterBandwidthNumericUpDown.Maximum);
+				}
+				this.UpdateFilterBandwidth();
+				this.EnforceModeBandwidth(this._vfo.DetectorType, state[0]);
+				if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("BANDWIDTH RESTORE_AFTER ui=" + this.filterBandwidthNumericUpDown.Value + " maxAfter=" + this.filterBandwidthNumericUpDown.Maximum);
+				}
 			}
 		}
 
@@ -7643,6 +7878,104 @@ namespace SDRSharp
 		private void logoPictureBox_Click(object sender, EventArgs e)
 		{
 			Process.Start("http://airspy.com");
+		}
+
+		/// <summary>
+		/// 带宽数值框在内部仍保存赫兹整数，只把可访问文本与编辑框显示改为标准单位。
+		/// 这能避免原生 NumericUpDown 把裸值 200,000 直接暴露给读屏。
+		/// </summary>
+		private sealed class BandwidthNumericUpDown : NumericUpDown
+		{
+			private bool _updatingText;
+			private bool _validating;
+
+			/// <summary>
+			/// 程序化写值（切模式、恢复设置、PanView 回写都要走这里）。
+			/// 必须先清 UserEdit：UpdateEditText 用 Text 赋值会把 UserEdit 置 true，
+			/// 此后 UpDownBase 每次读写 Value 都会先 ValidateEditText，从编辑框里的旧文本
+			/// 解析出旧值并覆盖刚写入的新值；同时 set_Value 因为 UserEdit==true 会跳过
+			/// UpdateEditText，文本永远停在旧值，形成自锁（200000 写入后被拉回 10000）。
+			/// </summary>
+			internal void SetBandwidth(int hertz)
+			{
+				this.UserEdit = false;
+				this.Value = hertz;
+			}
+
+			protected override void UpdateEditText()
+			{
+				if (this._updatingText)
+				{
+					return;
+				}
+				this._updatingText = true;
+				try
+				{
+					this.Text = MainForm.FormatBandwidth((int)Math.Round(this.Value));
+				}
+				finally
+				{
+					this._updatingText = false;
+				}
+			}
+
+			protected override void ValidateEditText()
+			{
+				if (this._updatingText || this._validating)
+				{
+					return;
+				}
+				this._validating = true;
+				try
+				{
+					int hertz;
+					if (MainForm.TryParseBandwidthInput(this.Text, out hertz)
+						&& (decimal)hertz >= this.Minimum
+						&& (decimal)hertz <= this.Maximum)
+					{
+						this.Value = hertz;
+					}
+					else
+					{
+						base.ValidateEditText();
+					}
+					this.UpdateEditText();
+				}
+				finally
+				{
+					this._validating = false;
+				}
+			}
+
+			protected override AccessibleObject CreateAccessibilityInstance()
+			{
+				return new MainForm.BandwidthNumericUpDown.BandwidthAccessibleObject(this);
+			}
+
+			private sealed class BandwidthAccessibleObject : Control.ControlAccessibleObject
+			{
+				private readonly MainForm.BandwidthNumericUpDown _owner;
+
+				internal BandwidthAccessibleObject(MainForm.BandwidthNumericUpDown owner)
+					: base(owner)
+				{
+					this._owner = owner;
+				}
+
+				public override AccessibleRole Role
+				{
+					get { return AccessibleRole.SpinButton; }
+				}
+
+				public override string Value
+				{
+					get { return MainForm.FormatBandwidth((int)Math.Round(this._owner.Value)); }
+					set
+					{
+						// 读屏回写格式化文本时不做隐式转换；修改统一走键盘和编辑框校验。
+					}
+				}
+			}
 		}
 	}
 }

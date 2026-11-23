@@ -584,7 +584,7 @@ namespace SDRSharp
 		{
 			if (frequency < 1000L)
 			{
-				return frequency.ToString(CultureInfo.InvariantCulture) + "赫兹";
+				return frequency.ToString(CultureInfo.InvariantCulture) + "赫";
 			}
 			if (frequency < 1000000L)
 			{
@@ -613,7 +613,7 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 格式 B：兆赫 / 千赫 / 赫兹 三段全展开，无小数，绝对精确。
+		/// 格式 B：兆赫 / 千赫 / 赫 三段全展开，无小数，绝对精确。
 		/// </summary>
 		private static string FormatSegmented(long frequency)
 		{
@@ -625,10 +625,10 @@ namespace SDRSharp
 			AccessibilityAnnouncer.AppendSegment(stringBuilder, num, "吉赫");
 			AccessibilityAnnouncer.AppendSegment(stringBuilder, num2, "兆赫");
 			AccessibilityAnnouncer.AppendSegment(stringBuilder, num3, "千赫");
-			AccessibilityAnnouncer.AppendSegment(stringBuilder, num4, "赫兹");
+			AccessibilityAnnouncer.AppendSegment(stringBuilder, num4, "赫");
 			if (stringBuilder.Length == 0)
 			{
-				stringBuilder.Append("零赫兹");
+				stringBuilder.Append("零赫");
 			}
 			return stringBuilder.ToString();
 		}
@@ -662,7 +662,7 @@ namespace SDRSharp
 				}
 				stringBuilder.Append(text[i]);
 			}
-			stringBuilder.Append(" 赫兹");
+			stringBuilder.Append(" 赫");
 			return stringBuilder.ToString();
 		}
 	}
