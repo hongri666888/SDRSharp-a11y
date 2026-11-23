@@ -592,6 +592,12 @@ namespace SDRSharp
 		/// </summary>
 		private bool _suppressBandwidthSync;
 
+		/// <summary>
+		/// 模式切换时把配置写入合并到当前 UI 事件之后，避免磁盘写入阻塞切换和播报。
+		/// 回调执行时读取当前 _vfo.DetectorType，连续切换只保存最终模式。
+		/// </summary>
+		private bool _detectorTypeSaveQueued;
+
 		private int _oldTopSplitterPosition = 200;
 
 		private int _oldBottomSplitterPosition = 200;
@@ -3804,6 +3810,9 @@ namespace SDRSharp
 					case Keys.F4:
 						this.AdjustSquelchForKeyboard(-1);
 						return true;
+					case Keys.F5:
+						this.ToggleAgcForKeyboard();
+						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
 						return true;
@@ -3924,7 +3933,9 @@ namespace SDRSharp
 			}
 			else
 			{
-				text = "已调到 " + this._accessibilityAnnouncer.FormatFrequency(current) + this.DescribeSamplingSwitchHint();
+				long difference = current - previous;
+				string directionText = difference > 0L ? "已调高 " : "已调低 ";
+				text = directionText + MainForm.FormatFrequencyStep((int)Math.Abs(difference)) + "，当前 " + this._accessibilityAnnouncer.FormatFrequency(current) + this.DescribeSamplingSwitchHint();
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
@@ -3949,13 +3960,31 @@ namespace SDRSharp
 			{
 				previousIndex = 0;
 			}
+			long frequencyBeforeStep = this.Frequency;
 			int nextIndex = Math.Max(0, Math.Min(this.stepSizeComboBox.Items.Count - 1, previousIndex + direction));
 			if (nextIndex != this.stepSizeComboBox.SelectedIndex)
 			{
 				this.stepSizeComboBox.SelectedIndex = nextIndex;
 			}
 			int step = MainForm.ParseStepSize(this.stepSizeComboBox.Text);
-			string text = (step > 0) ? ("频率步进 " + MainForm.FormatFrequencyStep(step)) : ("频率步进 " + this.stepSizeComboBox.Text);
+			bool atBoundary = nextIndex == previousIndex
+				&& ((direction > 0 && previousIndex >= this.stepSizeComboBox.Items.Count - 1)
+					|| (direction < 0 && previousIndex <= 0));
+			string stepText = (step > 0) ? MainForm.FormatFrequencyStep(step) : this.stepSizeComboBox.Text;
+			string text;
+			if (atBoundary)
+			{
+				text = (direction > 0 ? "已达最大频率步进 " : "已达最小频率步进 ") + stepText;
+			}
+			else
+			{
+				text = "频率步进 " + stepText;
+			}
+			long frequencyAfterStep = this.Frequency;
+			if (frequencyAfterStep != frequencyBeforeStep)
+			{
+				text += "，频率已对齐到 " + this._accessibilityAnnouncer.FormatFrequency(frequencyAfterStep);
+			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT STEP dir=" + direction + " index=" + nextIndex + " step=" + step);
@@ -4010,6 +4039,31 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Diag("SHORTCUT SQUELCH toggle=" + (next ? "1" : "0") + " threshold=" + this.SquelchThreshold);
 			}
 			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+F5：开关自动增益（AGC）。WFM、RAW 等模式下控件不可用时
+		/// 保持原状态并给出明确提示。
+		/// </summary>
+		private void ToggleAgcForKeyboard()
+		{
+			if (this.agcCheckBox == null)
+			{
+				this._accessibilityAnnouncer.Announce("自动增益不可用", false);
+				return;
+			}
+			if (!this.agcCheckBox.Enabled)
+			{
+				this._accessibilityAnnouncer.Announce("当前模式不支持自动增益", false);
+				return;
+			}
+			bool next = !this.agcCheckBox.Checked;
+			this.agcCheckBox.Checked = next;
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT AGC enabled=" + (next ? "1" : "0"));
+			}
+			this._accessibilityAnnouncer.Announce(next ? "自动增益已开启" : "自动增益已关闭", false);
 		}
 
 		/// <summary>
@@ -5519,6 +5573,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
 			text += "F3 增大音量，F4 减小音量。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五。";
+			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。";
@@ -7432,18 +7487,41 @@ namespace SDRSharp
 				}));
 			}
 			this.NotifyPropertyChanged("DetectorType");
-			// 切换即落盘：原先只在关闭窗口时统一写配置，程序被强行结束、或关闭途中出异常，
-			// 刚切好的模式就丢了。这里切换后立刻写一次，保证下次启动读到的是同一个模式。
+			// 配置落盘从同步路径移出：先完成切换和播报，再把最终模式写回配置。
+			// 关闭时 MainForm_Closing 仍会同步保存一次。
 			if (!this._initializing)
 			{
-				try
-				{
-					Utils.SaveSetting("detectorType", (int)this._vfo.DetectorType);
-				}
-				catch (Exception)
-				{
-					// 写配置失败不能影响切换本身：模式已经生效，只是这次没落盘。
-				}
+				this.QueueDetectorTypeSave();
+			}
+		}
+
+		private void QueueDetectorTypeSave()
+		{
+			if (this._detectorTypeSaveQueued)
+			{
+				return;
+			}
+			this._detectorTypeSaveQueued = true;
+			if (this.IsHandleCreated)
+			{
+				this.BeginInvoke(new MethodInvoker(this.SaveDetectorTypeAfterModeChange));
+			}
+			else
+			{
+				this.SaveDetectorTypeAfterModeChange();
+			}
+		}
+
+		private void SaveDetectorTypeAfterModeChange()
+		{
+			this._detectorTypeSaveQueued = false;
+			try
+			{
+				Utils.SaveSetting("detectorType", (int)this._vfo.DetectorType);
+			}
+			catch (Exception)
+			{
+				// 写配置失败不能影响已经生效的模式。
 			}
 		}
 
@@ -7607,8 +7685,14 @@ namespace SDRSharp
 				int num = MainForm.ParseStepSize(this.stepSizeComboBox.Items[i].ToString());
 				if (stepSize == num)
 				{
-					this.stepSizeComboBox.SelectedIndex = i;
-					this.stepSizeComboBox_SelectedIndexChanged(null, null);
+					if (this.stepSizeComboBox.SelectedIndex == i)
+					{
+						this.stepSizeComboBox_SelectedIndexChanged(null, null);
+					}
+					else
+					{
+						this.stepSizeComboBox.SelectedIndex = i;
+					}
 					return true;
 				}
 			}
