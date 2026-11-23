@@ -662,6 +662,17 @@ namespace SDRSharp
 			}
 		}
 
+		private static int ClampControlValue(NumericUpDown control, int value)
+		{
+			if (control == null)
+			{
+				return value;
+			}
+			int minimum = (int)control.Minimum;
+			int maximum = (int)control.Maximum;
+			return Math.Max(minimum, Math.Min(maximum, value));
+		}
+
 		public WindowType FilterType
 		{
 			get
@@ -670,7 +681,17 @@ namespace SDRSharp
 			}
 			set
 			{
-				this.filterTypeComboBox.SelectedIndex = (int)(value - 1);
+				int index = (int)value - 1;
+				int lastIndex = this.filterTypeComboBox.Items.Count - 1;
+				if (index < -1)
+				{
+					index = -1;
+				}
+				else if (index > lastIndex)
+				{
+					index = lastIndex;
+				}
+				this.filterTypeComboBox.SelectedIndex = index;
 			}
 		}
 
@@ -742,14 +763,7 @@ namespace SDRSharp
 			}
 			set
 			{
-				if ((decimal)value <= this.filterBandwidthNumericUpDown.Maximum)
-				{
-					this.filterBandwidthNumericUpDown.SetBandwidth(value);
-				}
-				else
-				{
-					this.filterBandwidthNumericUpDown.SetBandwidth((int)this.filterBandwidthNumericUpDown.Maximum);
-				}
+				this.filterBandwidthNumericUpDown.SetBandwidth(MainForm.ClampControlValue(this.filterBandwidthNumericUpDown, value));
 			}
 		}
 
@@ -761,7 +775,7 @@ namespace SDRSharp
 			}
 			set
 			{
-				this.filterOrderNumericUpDown.Value = value;
+				this.filterOrderNumericUpDown.Value = MainForm.ClampControlValue(this.filterOrderNumericUpDown, value);
 			}
 		}
 
@@ -773,7 +787,7 @@ namespace SDRSharp
 			}
 			set
 			{
-				this.useSquelchCheckBox.Checked = value;
+				this.useSquelchCheckBox.Checked = value && this._vfo != null && MainForm.SupportsSquelch(this._vfo.DetectorType);
 			}
 		}
 
@@ -785,7 +799,7 @@ namespace SDRSharp
 			}
 			set
 			{
-				this.squelchNumericUpDown.Value = value;
+				this.squelchNumericUpDown.Value = MainForm.ClampControlValue(this.squelchNumericUpDown, value);
 			}
 		}
 
@@ -797,7 +811,7 @@ namespace SDRSharp
 			}
 			set
 			{
-				this.cwShiftNumericUpDown.Value = value;
+				this.cwShiftNumericUpDown.Value = MainForm.ClampControlValue(this.cwShiftNumericUpDown, value);
 			}
 		}
 
@@ -3814,6 +3828,10 @@ namespace SDRSharp
 					case Keys.R:
 						this.SwitchDemodulatorByKeyboard(this.rawRadioButton);
 						return true;
+					case Keys.OemQuestion:
+					case Keys.Divide:
+						this.CycleWideNarrowMode();
+						return true;
 					case Keys.S:
 						this.AddFavoriteStationForKeyboard();
 						return true;
@@ -3862,6 +3880,26 @@ namespace SDRSharp
 				name = radioButton.Text;
 			}
 			this._accessibilityAnnouncer.Announce((changed ? "已切换到 " : "当前已是 ") + name, false);
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+/：在 WFM 宽带调频和 NFM 窄带调频之间循环。
+		/// 仅当当前模式已经是 WFM 或 NFM 时生效，其他模式不切换。
+		/// </summary>
+		private void CycleWideNarrowMode()
+		{
+			if (this._vfo == null)
+			{
+				return;
+			}
+			DetectorType current = this._vfo.DetectorType;
+			if (current != DetectorType.WFM && current != DetectorType.NFM)
+			{
+				this._accessibilityAnnouncer.Announce("宽窄带切换仅在 WFM 或 NFM 下有效", false);
+				return;
+			}
+			RadioButton target = (current == DetectorType.WFM) ? this.nfmRadioButton : this.wfmRadioButton;
+			this.SwitchDemodulatorByKeyboard(target);
 		}
 
 		private void AdjustTunedFrequency(int direction)
@@ -3917,7 +3955,7 @@ namespace SDRSharp
 				this.stepSizeComboBox.SelectedIndex = nextIndex;
 			}
 			int step = MainForm.ParseStepSize(this.stepSizeComboBox.Text);
-			string text = (step > 0) ? ("频率步进 " + MainForm.FormatBandwidth(step)) : ("频率步进 " + this.stepSizeComboBox.Text);
+			string text = (step > 0) ? ("频率步进 " + MainForm.FormatFrequencyStep(step)) : ("频率步进 " + this.stepSizeComboBox.Text);
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT STEP dir=" + direction + " index=" + nextIndex + " step=" + step);
@@ -3954,9 +3992,14 @@ namespace SDRSharp
 		/// </summary>
 		private void ToggleSquelchForKeyboard()
 		{
-			if (this.useSquelchCheckBox == null)
+			if (this.useSquelchCheckBox == null || this._vfo == null)
 			{
 				this._accessibilityAnnouncer.Announce("静噪不可用", false);
+				return;
+			}
+			if (!MainForm.SupportsSquelch(this._vfo.DetectorType))
+			{
+				this._accessibilityAnnouncer.Announce("当前模式不支持静噪", false);
 				return;
 			}
 			bool next = !this.useSquelchCheckBox.Checked;
@@ -3976,9 +4019,14 @@ namespace SDRSharp
 		/// </summary>
 		private void AdjustSquelchForKeyboard(int direction)
 		{
-			if (this.squelchNumericUpDown == null)
+			if (this.squelchNumericUpDown == null || this._vfo == null)
 			{
 				this._accessibilityAnnouncer.Announce("静噪阈值不可用", false);
+				return;
+			}
+			if (!MainForm.SupportsSquelch(this._vfo.DetectorType))
+			{
+				this._accessibilityAnnouncer.Announce("当前模式不支持静噪", false);
 				return;
 			}
 			int minimum = (int)this.squelchNumericUpDown.Minimum;
@@ -4215,6 +4263,15 @@ namespace SDRSharp
 			default:
 				return null;
 			}
+		}
+
+		/// <summary>
+		/// 当前实现只有 NFM 和 AM 的检波器提供静噪状态；其他模式即使保留了历史
+		/// 复选框值，也不能把它当成有效设置播报或写回 VFO。
+		/// </summary>
+		private static bool SupportsSquelch(DetectorType mode)
+		{
+			return mode == DetectorType.NFM || mode == DetectorType.AM;
 		}
 
 		/// <summary>
@@ -5030,7 +5087,7 @@ namespace SDRSharp
 			}
 			if (difference >= MainForm.WeakSignalDb)
 			{
-				return "有信号";
+				return "信号";
 			}
 			return "底噪";
 		}
@@ -5064,40 +5121,25 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 				return;
 			}
-			stringBuilder.Append("，正在接收");
+			if (this._vfo != null && this._vfo.Muted)
+			{
+				// 静音时用户只需要知道当前被静音；信号、采样率、FFT 等细节没有实际收听意义。
+				stringBuilder.Append("，已静音");
+				this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+				return;
+			}
 			string rds = this.DescribeRdsMetadata();
 			if (rds != null)
 			{
 				stringBuilder.Append("，").Append(rds);
 			}
-			stringBuilder.Append("，信号").Append(this.DescribeCurrentSignalStatus());
+			stringBuilder.Append("，").Append(this.DescribeCurrentSignalStatus());
 			double sampleRate = this.GetInputSampleRateForStatus();
 			if (sampleRate > 0.0)
 			{
-				stringBuilder.Append("，采样率 ").Append(MainForm.FormatSampleRate(sampleRate));
-			}
-			int fftResolution = this.FFTResolution;
-			if (fftResolution <= 0 && this.fftResolutionComboBox != null && this.fftResolutionComboBox.SelectedItem != null)
-			{
-				int.TryParse(this.fftResolutionComboBox.SelectedItem.ToString(), out fftResolution);
-			}
-			if (fftResolution > 0)
-			{
-				stringBuilder.Append("，FFT ").Append(fftResolution).Append(" 点");
+				stringBuilder.Append("，采样率 ").Append(MainForm.FormatSampleRateSummary(sampleRate));
 			}
 			stringBuilder.Append("，调谐方式 ").Append(this.DescribeTuningStyle());
-			if (this.SquelchEnabled)
-			{
-				stringBuilder.Append("，静噪开，阈值 ").Append(this.SquelchThreshold).Append("，当前").Append(this.IsSquelchOpen ? "有声" : "无声");
-			}
-			else
-			{
-				stringBuilder.Append("，静噪关闭，阈值 ").Append(this.SquelchThreshold);
-			}
-			if (this._vfo != null && this._vfo.Muted)
-			{
-				stringBuilder.Append("，已静音");
-			}
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 		}
 
@@ -5269,6 +5311,24 @@ namespace SDRSharp
 			return roundedRate.ToString(CultureInfo.InvariantCulture) + " 样本每秒";
 		}
 
+		/// <summary>
+		/// F2 已经先念“采样率”，因此这里只念量级单位，避免“采样率 2点4 兆样本每秒”
+		/// 这种重复且容易被读屏在长句中截断的表述。
+		/// </summary>
+		private static string FormatSampleRateSummary(double sampleRate)
+		{
+			long roundedRate = (long)Math.Round(sampleRate);
+			if (roundedRate >= 1000000L)
+			{
+				return MainForm.FormatScaledValue(roundedRate, 1000000L, 6, "兆");
+			}
+			if (roundedRate >= 1000L)
+			{
+				return MainForm.FormatScaledValue(roundedRate, 1000L, 3, "千");
+			}
+			return roundedRate.ToString(CultureInfo.InvariantCulture) + " 样本每秒";
+		}
+
 		private static double ParseSampleRate(string text)
 		{
 			if (string.IsNullOrEmpty(text))
@@ -5386,6 +5446,33 @@ namespace SDRSharp
 			}
 			if (hertz < 1000000)
 			{
+				return MainForm.FormatRoundedBandwidth(hertz, 1000L, "千赫");
+			}
+			return MainForm.FormatRoundedBandwidth(hertz, 1000000L, "兆赫");
+		}
+
+		/// <summary>带宽全局统一保留一位小数；整数部分不补点零。</summary>
+		private static string FormatRoundedBandwidth(long hertz, long unit, string unitName)
+		{
+			long tenths = (long)Math.Round((double)hertz / (double)unit * 10.0, MidpointRounding.AwayFromZero);
+			long whole = tenths / 10L;
+			long fraction = tenths % 10L;
+			if (fraction == 0L)
+			{
+				return whole + " " + unitName;
+			}
+			return whole + "点" + fraction + " " + unitName;
+		}
+
+		/// <summary>频率步进不是带宽，保留原有精度，避免 6.25 千赫被误读成 6.3 千赫。</summary>
+		private static string FormatFrequencyStep(int hertz)
+		{
+			if (hertz < 1000)
+			{
+				return hertz + " 赫";
+			}
+			if (hertz < 1000000)
+			{
 				return MainForm.FormatScaledValue(hertz, 1000L, 3, "千赫");
 			}
 			return MainForm.FormatScaledValue(hertz, 1000000L, 6, "兆赫");
@@ -5431,8 +5518,9 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
 			text += "F3 增大音量，F4 减小音量。";
-			text += "Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五。";
+			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
+			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。";
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
@@ -5598,7 +5686,7 @@ namespace SDRSharp
 			{
 				string item = configuredSteps[i].Trim();
 				int stepHz = MainForm.ParseStepSize(item);
-				localizedSteps[i] = (stepHz > 0) ? MainForm.FormatBandwidth(stepHz) : item;
+				localizedSteps[i] = (stepHz > 0) ? MainForm.FormatFrequencyStep(stepHz) : item;
 			}
 			this.stepSizeComboBox.Items.AddRange(localizedSteps);
 			this._tuningStyle = (TuningStyle)Utils.GetIntSetting("tuningStyle", 0);
@@ -7166,7 +7254,15 @@ namespace SDRSharp
 			{
 				return;
 			}
-			string state = (this.useSquelchCheckBox != null && this.useSquelchCheckBox.Checked) ? "静噪已开启" : "静噪未开启";
+			string state;
+			if (this._vfo != null && !MainForm.SupportsSquelch(this._vfo.DetectorType))
+			{
+				state = "当前模式不支持静噪";
+			}
+			else
+			{
+				state = (this.useSquelchCheckBox != null && this.useSquelchCheckBox.Checked) ? "静噪已开启" : "静噪未开启";
+			}
 			this.squelchNumericUpDown.AccessibleDescription = "当前 " + (int)this.squelchNumericUpDown.Value + "，" + state + "，用上下方向键调整";
 		}
 
@@ -7428,8 +7524,9 @@ namespace SDRSharp
 		{
 			if (!this._configuringSquelch)
 			{
-				this.squelchNumericUpDown.Enabled = this.useSquelchCheckBox.Checked;
-				if (this.useSquelchCheckBox.Checked)
+				bool supported = this._vfo != null && MainForm.SupportsSquelch(this._vfo.DetectorType);
+				this.squelchNumericUpDown.Enabled = supported && this.useSquelchCheckBox.Checked;
+				if (supported && this.useSquelchCheckBox.Checked)
 				{
 					this._vfo.SquelchThreshold = (int)this.squelchNumericUpDown.Value;
 				}
@@ -7615,13 +7712,14 @@ namespace SDRSharp
 
 		private int[] GetModeState()
 		{
+			bool squelchSupported = this._vfo != null && MainForm.SupportsSquelch(this._vfo.DetectorType);
 			return new int[12]
 			{
 				this.FilterBandwidth,
 				this.FilterOrder,
 				(int)this.FilterType,
-				this.SquelchThreshold,
-				this.SquelchEnabled ? 1 : 0,
+				squelchSupported ? this.SquelchThreshold : 0,
+				(squelchSupported && this.SquelchEnabled) ? 1 : 0,
 				this.CWShift,
 				this.SnapToGrid ? 1 : 0,
 				this.stepSizeComboBox.SelectedIndex,
@@ -7637,18 +7735,20 @@ namespace SDRSharp
 			this._applyingModeState = true;
 			try
 			{
+				bool squelchSupported = this._vfo != null && MainForm.SupportsSquelch(this._vfo.DetectorType);
 				this.FilterBandwidth = Math.Min(state[0], (int)this.filterBandwidthNumericUpDown.Maximum);
 				this.FilterOrder = state[1];
 				this.FilterType = (WindowType)state[2];
 				this._configuringSquelch = true;
-				this.SquelchThreshold = state[3];
-				this.SquelchEnabled = (state[4] == 1);
+				this.SquelchThreshold = squelchSupported ? state[3] : 0;
+				this.SquelchEnabled = squelchSupported && state[4] == 1;
 				this._configuringSquelch = false;
 				this.useSquelchCheckBox_CheckedChanged(null, null);
 				this.CWShift = state[5];
 				this._configuringSnap = true;
 				this.SnapToGrid = (state[6] == 1);
-				this.stepSizeComboBox.SelectedIndex = Math.Min(this.stepSizeComboBox.Items.Count - 1, state[7]);
+				int stepIndex = Math.Min(this.stepSizeComboBox.Items.Count - 1, state[7]);
+				this.stepSizeComboBox.SelectedIndex = Math.Max(-1, stepIndex);
 				this._configuringSnap = false;
 				this.stepSizeComboBox_SelectedIndexChanged(null, null);
 				this.unityGainCheckBox.Checked = (state[8] == 1);
