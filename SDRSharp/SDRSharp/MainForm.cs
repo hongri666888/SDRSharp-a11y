@@ -535,6 +535,40 @@ namespace SDRSharp
 
 		private bool _configuringSquelch;
 
+		/// <summary>
+		/// 收藏电台，按频率升序。只通过快捷键操作，不在面板上显示。
+		/// 配置键 favoriteStations 里以逗号分隔保存，每项形如
+		/// "97100000:WFM:200000|0|1|30|1|0|1|0|0|0|0|0"，即频率、模式、设置快照。
+		/// </summary>
+		private readonly List<MainForm.FavoriteStation> _favoriteStations = new List<MainForm.FavoriteStation>();
+
+		private const string FavoriteStationsSettingKey = "favoriteStations";
+
+		/// <summary>
+		/// 一条收藏记录：频率（赫兹）加收藏时的解调模式和该模式下的全部设置。
+		/// 只记频率是不够的：同一个频点用 FM 能出声，切到 AM 或 CW 就是一片噪声，
+		/// 盲人用户看不到模式指示灯，跳过去只会以为这里没信号；带宽、静噪这些
+		/// 也一样，宽窄差一倍就听不出内容，所以整份设置（GetModeState 的 12 项）都存下来。
+		/// HasMode 为假表示这条记录是旧格式（只有频率），跳转时不动当前模式；
+		/// State 为 null 表示没有设置快照，只按模式默认状态处理。
+		/// </summary>
+		private struct FavoriteStation
+		{
+			public long Frequency;
+
+			public DetectorType Mode;
+
+			public bool HasMode;
+
+			public int[] State;
+		}
+
+		/// <summary>
+		/// 一条收藏在配置里保存的设置项个数，必须和 GetModeState 返回的数组长度一致；
+		/// 以后往 GetModeState 里加字段，这里同步加，否则旧记录会被判为无效快照。
+		/// </summary>
+		private const int FavoriteStateLength = 12;
+
 		private bool _terminated;
 
 		private string _waveFile;
@@ -3261,6 +3295,7 @@ namespace SDRSharp
 				this.filterOrderNumericUpDown.AccessibleName = "滤波器阶数";
 				this.useSquelchCheckBox.AccessibleName = "启用静噪";
 				this.squelchNumericUpDown.AccessibleName = "静噪阈值";
+				this.UpdateSquelchAccessibleDescription();
 				this.stepSizeComboBox.AccessibleName = "步进";
 				this.frequencyShiftCheckBox.AccessibleName = "频移开关";
 				this.frequencyShiftNumericUpDown.AccessibleName = "频移，赫";
@@ -3746,6 +3781,15 @@ namespace SDRSharp
 					case Keys.End:
 						this.AdjustBandwidthForKeyboard(-1);
 						return true;
+					case Keys.Q:
+						this.ToggleSquelchForKeyboard();
+						return true;
+					case Keys.F3:
+						this.AdjustSquelchForKeyboard(1);
+						return true;
+					case Keys.F4:
+						this.AdjustSquelchForKeyboard(-1);
+						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
 						return true;
@@ -3769,6 +3813,18 @@ namespace SDRSharp
 						return true;
 					case Keys.R:
 						this.SwitchDemodulatorByKeyboard(this.rawRadioButton);
+						return true;
+					case Keys.S:
+						this.AddFavoriteStationForKeyboard();
+						return true;
+					case Keys.Delete:
+						this.RemoveFavoriteStationForKeyboard();
+						return true;
+					case Keys.Oemcomma:
+						this.JumpFavoriteStationForKeyboard(-1);
+						return true;
+					case Keys.OemPeriod:
+						this.JumpFavoriteStationForKeyboard(1);
 						return true;
 				}
 			}
@@ -3891,6 +3947,498 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Diag("SHORTCUT VOLUME dir=" + direction + " value=" + next);
 			}
 			this._accessibilityAnnouncer.Announce("音量 " + next, false);
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+Q：静噪开关。念出切换后的状态；开启时附带当前阈值。
+		/// </summary>
+		private void ToggleSquelchForKeyboard()
+		{
+			if (this.useSquelchCheckBox == null)
+			{
+				this._accessibilityAnnouncer.Announce("静噪不可用", false);
+				return;
+			}
+			bool next = !this.useSquelchCheckBox.Checked;
+			this.useSquelchCheckBox.Checked = next;
+			string text = next ? ("静噪已开启，阈值 " + this.SquelchThreshold) : "静噪已关闭";
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT SQUELCH toggle=" + (next ? "1" : "0") + " threshold=" + this.SquelchThreshold);
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+F3 / F4：静噪阈值按 5 递增递减，范围取控件的 0 到 100。
+		/// 静噪关闭时只改显示值、不写 VFO（阈值保持 0），避免"开关显示关闭却实际生效"。
+		/// 连按只念最终值，避免播报互相打断。
+		/// </summary>
+		private void AdjustSquelchForKeyboard(int direction)
+		{
+			if (this.squelchNumericUpDown == null)
+			{
+				this._accessibilityAnnouncer.Announce("静噪阈值不可用", false);
+				return;
+			}
+			int minimum = (int)this.squelchNumericUpDown.Minimum;
+			int maximum = (int)this.squelchNumericUpDown.Maximum;
+			int current = (int)this.squelchNumericUpDown.Value;
+			int next = Math.Max(minimum, Math.Min(maximum, current + direction * 5));
+			bool enabled = this.useSquelchCheckBox != null && this.useSquelchCheckBox.Checked;
+			if (next != current)
+			{
+				bool configuring = this._configuringSquelch;
+				this._configuringSquelch = true;
+				try
+				{
+					this.squelchNumericUpDown.Value = next;
+				}
+				finally
+				{
+					this._configuringSquelch = configuring;
+				}
+				if (enabled)
+				{
+					this._vfo.SquelchThreshold = next;
+				}
+				this.NotifyPropertyChanged("SquelchThreshold");
+			}
+			string text;
+			if (next == current && next >= maximum)
+			{
+				text = "静噪阈值 " + next + "，已达最大";
+			}
+			else if (next == current && next <= minimum)
+			{
+				text = "静噪阈值 " + next + "，已达最小";
+			}
+			else
+			{
+				text = "静噪阈值 " + next + (enabled ? string.Empty : "，静噪未开启");
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT SQUELCH dir=" + direction + " current=" + current + " next=" + next + " enabled=" + (enabled ? "1" : "0") + " vfo=" + this._vfo.SquelchThreshold);
+			}
+			this._accessibilityAnnouncer.Announce(text, true);
+		}
+
+		/// <summary>
+		/// 从配置读取收藏电台。每项形如 "频率:模式:设置"，例如
+		/// "97100000:WFM:200000|0|1|30|1|0|1|0|0|0|0|0"。
+		/// 只写频率、或只写频率加模式的旧项也认，缺什么就按缺省处理。
+		/// 频率是唯一键：加载时同频率的多条按覆盖处理（后面的赢），
+		/// 再按频率升序排序，排序是为了让 Ctrl+Shift+, / . 的跳转顺序可预期。
+		/// </summary>
+		private void LoadFavoriteStations()
+		{
+			this._favoriteStations.Clear();
+			string text = Utils.GetStringSetting(MainForm.FavoriteStationsSettingKey, string.Empty);
+			if (string.IsNullOrEmpty(text))
+			{
+				return;
+			}
+			string[] array = text.Split(',');
+			for (int i = 0; i < array.Length; i++)
+			{
+				string entry = array[i].Trim();
+				if (entry.Length == 0)
+				{
+					continue;
+				}
+				string[] parts = entry.Split(':');
+				long frequency;
+				if (!long.TryParse(parts[0].Trim(), out frequency) || frequency <= 0L)
+				{
+					continue;
+				}
+				int duplicateIndex = this.FindFavoriteIndex(frequency);
+				if (duplicateIndex >= 0)
+				{
+					// 同一频率出现多条时按「覆盖」处理：后面的覆盖前面的。
+					// 覆盖语义贯穿全部路径——收藏时覆盖、加载时也覆盖，
+					// 配置里永远不会留下同一频率的两份记录。
+					// 让后面的赢是因为配置文件按顺序写入，越靠后越新。
+					this._favoriteStations.RemoveAt(duplicateIndex);
+				}
+				MainForm.FavoriteStation station = default(MainForm.FavoriteStation);
+				station.Frequency = frequency;
+				station.Mode = DetectorType.NFM;
+				station.HasMode = false;
+				if (parts.Length > 1)
+				{
+					DetectorType mode;
+					string token = parts[1].Trim();
+					if (token.Length > 0 && Enum.TryParse<DetectorType>(token, true, out mode) && Enum.IsDefined(typeof(DetectorType), mode))
+					{
+						station.Mode = mode;
+						station.HasMode = true;
+					}
+				}
+				if (parts.Length > 2)
+				{
+					station.State = MainForm.ParseFavoriteState(parts[2]);
+				}
+				this._favoriteStations.Add(station);
+			}
+			this.SortFavoriteStations();
+		}
+
+		/// <summary>
+		/// 解析一条设置快照（12 个整数，用竖线分隔）。个数不对就当没有，
+		/// 宁可少恢复几项，也不能拿半截数组去写界面。
+		/// </summary>
+		private static int[] ParseFavoriteState(string token)
+		{
+			string[] array = token.Trim().Split('|');
+			if (array.Length != MainForm.FavoriteStateLength)
+			{
+				return null;
+			}
+			int[] state = new int[MainForm.FavoriteStateLength];
+			for (int i = 0; i < array.Length; i++)
+			{
+				if (!int.TryParse(array[i].Trim(), out state[i]))
+				{
+					return null;
+				}
+			}
+			return state;
+		}
+
+		/// <summary>把设置快照拼成竖线分隔的一串，和 ParseFavoriteState 成对使用。</summary>
+		private static string FormatFavoriteState(int[] state)
+		{
+			if (state == null || state.Length != MainForm.FavoriteStateLength)
+			{
+				return null;
+			}
+			string[] array = new string[state.Length];
+			for (int i = 0; i < state.Length; i++)
+			{
+				array[i] = state[i].ToString();
+			}
+			return string.Join("|", array);
+		}
+
+		/// <summary>
+		/// 把收藏列表写回配置。每次增删后立即调用，不等退出，
+		/// 避免程序异常终止时丢掉刚收藏的电台。
+		/// </summary>
+		private void SaveFavoriteStations()
+		{
+			string[] array = new string[this._favoriteStations.Count];
+			for (int i = 0; i < this._favoriteStations.Count; i++)
+			{
+				MainForm.FavoriteStation station = this._favoriteStations[i];
+				string text = station.Frequency.ToString();
+				if (station.HasMode)
+				{
+					text += ":" + station.Mode.ToString();
+					string stateText = MainForm.FormatFavoriteState(station.State);
+					if (stateText != null)
+					{
+						text += ":" + stateText;
+					}
+				}
+				array[i] = text;
+			}
+			Utils.SaveSetting(MainForm.FavoriteStationsSettingKey, string.Join(",", array));
+		}
+
+		/// <summary>比较两份设置快照是否完全一致；任一方为空都算不一致。</summary>
+		private static bool IsSameFavoriteState(int[] left, int[] right)
+		{
+			if (left == null || right == null || left.Length != right.Length)
+			{
+				return false;
+			}
+			for (int i = 0; i < left.Length; i++)
+			{
+				if (left[i] != right[i])
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		/// <summary>按频率查找收藏项，找不到返回 -1。</summary>
+		private int FindFavoriteIndex(long frequency)
+		{
+			for (int i = 0; i < this._favoriteStations.Count; i++)
+			{
+				if (this._favoriteStations[i].Frequency == frequency)
+				{
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		/// <summary>按频率升序排列；频率相同时按模式名排，保证顺序稳定。</summary>
+		private void SortFavoriteStations()
+		{
+			this._favoriteStations.Sort(delegate(MainForm.FavoriteStation left, MainForm.FavoriteStation right)
+			{
+				int num = left.Frequency.CompareTo(right.Frequency);
+				if (num != 0)
+				{
+					return num;
+				}
+				return string.CompareOrdinal(left.Mode.ToString(), right.Mode.ToString());
+			});
+		}
+
+		/// <summary>取解调模式对应的单选按钮，用于切换与取名。未知模式返回 null。</summary>
+		private RadioButton FindModeRadioButton(DetectorType mode)
+		{
+			switch (mode)
+			{
+			case DetectorType.WFM:
+				return this.wfmRadioButton;
+			case DetectorType.NFM:
+				return this.nfmRadioButton;
+			case DetectorType.AM:
+				return this.amRadioButton;
+			case DetectorType.LSB:
+				return this.lsbRadioButton;
+			case DetectorType.USB:
+				return this.usbRadioButton;
+			case DetectorType.DSB:
+				return this.dsbRadioButton;
+			case DetectorType.CW:
+				return this.cwRadioButton;
+			case DetectorType.RAW:
+				return this.rawRadioButton;
+			default:
+				return null;
+			}
+		}
+
+		/// <summary>
+		/// 取解调模式的中文名（"WFM 宽带调频"这种）。按钮没有无障碍名时退回按钮文字，
+		/// 再不行就退回枚举名，保证播报里不会出现空字符串。
+		/// </summary>
+		private string DescribeDetectorType(DetectorType mode)
+		{
+			RadioButton radioButton = this.FindModeRadioButton(mode);
+			if (radioButton == null)
+			{
+				return mode.ToString();
+			}
+			string text = radioButton.AccessibleName;
+			if (string.IsNullOrEmpty(text))
+			{
+				text = radioButton.Text;
+			}
+			if (string.IsNullOrEmpty(text))
+			{
+				text = mode.ToString();
+			}
+			return text;
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+S：把当前频率、当前解调模式、以及该模式下的整套参数一起收藏。
+		/// 同一频率重复收藏只更新已有条目、不新增——频率是唯一标识，
+		/// 同一个频点存两条会让人数不清到底收藏了几个。
+		/// 重复按 S 也是「把当前设置重新存一遍」的显式办法，改完带宽静噪再按一次即可。
+		/// </summary>
+		private void AddFavoriteStationForKeyboard()
+		{
+			long frequency = this.Frequency;
+			DetectorType mode = this._vfo.DetectorType;
+			int[] state = this.GetModeState();
+			string shown = this._accessibilityAnnouncer.FormatFrequency(frequency);
+			string modeName = this.DescribeDetectorType(mode);
+			string summary = modeName + "，带宽 " + MainForm.FormatBandwidth(state[0]);
+			int existingIndex = this.FindFavoriteIndex(frequency);
+			if (existingIndex >= 0)
+			{
+				MainForm.FavoriteStation old = this._favoriteStations[existingIndex];
+				if (old.HasMode && old.Mode == mode && MainForm.IsSameFavoriteState(old.State, state))
+				{
+					if (this._accessibilityAnnouncer.DiagEnabled)
+					{
+						this._accessibilityAnnouncer.Diag("FAVORITE ADD freq=" + frequency + " mode=" + mode + " result=existed count=" + this._favoriteStations.Count);
+					}
+					this._accessibilityAnnouncer.Announce(shown + " 已在收藏中，共 " + this._favoriteStations.Count + " 个", false);
+					return;
+				}
+				MainForm.FavoriteStation updated = default(MainForm.FavoriteStation);
+				updated.Frequency = frequency;
+				updated.Mode = mode;
+				updated.HasMode = true;
+				updated.State = state;
+				this._favoriteStations[existingIndex] = updated;
+				this.SaveFavoriteStations();
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("FAVORITE ADD freq=" + frequency + " mode=" + mode + " result=updated from=" + (old.HasMode ? old.Mode.ToString() : "none") + " count=" + this._favoriteStations.Count);
+				}
+				this._accessibilityAnnouncer.Announce("已更新收藏 " + shown + "，" + modeName + "，设置已一并保存，共 " + this._favoriteStations.Count + " 个", false);
+				return;
+			}
+			MainForm.FavoriteStation station = default(MainForm.FavoriteStation);
+			station.Frequency = frequency;
+			station.Mode = mode;
+			station.HasMode = true;
+			station.State = state;
+			this._favoriteStations.Add(station);
+			this.SortFavoriteStations();
+			this.SaveFavoriteStations();
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("FAVORITE ADD freq=" + frequency + " mode=" + mode + " state=" + MainForm.FormatFavoriteState(state) + " result=added count=" + this._favoriteStations.Count);
+			}
+			this._accessibilityAnnouncer.Announce("已收藏 " + shown + "，" + summary + "，设置已一并保存，共 " + this._favoriteStations.Count + " 个", false);
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+Delete：删除当前频率的收藏。按精确频率匹配，
+		/// 不在收藏里就明确告知，不做「删最近一个」这种猜测。
+		/// </summary>
+		private void RemoveFavoriteStationForKeyboard()
+		{
+			long frequency = this.Frequency;
+			string shown = this._accessibilityAnnouncer.FormatFrequency(frequency);
+			int index = this.FindFavoriteIndex(frequency);
+			if (index < 0)
+			{
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("FAVORITE REMOVE freq=" + frequency + " result=missing count=" + this._favoriteStations.Count);
+				}
+				this._accessibilityAnnouncer.Announce("当前 " + shown + " 不在收藏中，共 " + this._favoriteStations.Count + " 个", false);
+				return;
+			}
+			// 删除按频率匹配，不看模式：用户站在 97.6 上按删除，想删的就是这个频点，
+			// 当前模式恰好不同不该成为删不掉的理由。
+			this._favoriteStations.RemoveAt(index);
+			this.SaveFavoriteStations();
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("FAVORITE REMOVE freq=" + frequency + " result=removed count=" + this._favoriteStations.Count);
+			}
+			this._accessibilityAnnouncer.Announce("已删除收藏 " + shown + "，剩余 " + this._favoriteStations.Count + " 个", false);
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+, / Ctrl+Shift+.：在上一个/下一个收藏之间循环跳转。
+		/// 当前频率不在列表里时，向前找第一个更大的、向后找最后一个更小的；
+		/// 到两端就绕回去，保证每次按键都有确定结果。
+		/// 跳转时先切回收藏时的解调模式，再设频率——模式会改变采样率和可用范围，
+		/// 先设频率再切模式的话，频率可能被新模式的范围重新钳一次，等于白设。
+		/// </summary>
+		private void JumpFavoriteStationForKeyboard(int direction)
+		{
+			int count = this._favoriteStations.Count;
+			if (count == 0)
+			{
+				this._accessibilityAnnouncer.Announce("收藏列表为空，先用 Ctrl 加 Shift 加 S 收藏当前频率", false);
+				return;
+			}
+			long current = this.Frequency;
+			int index = -1;
+			if (direction > 0)
+			{
+				for (int i = 0; i < count; i++)
+				{
+					if (this._favoriteStations[i].Frequency > current)
+					{
+						index = i;
+						break;
+					}
+				}
+				if (index < 0)
+				{
+					index = 0;
+				}
+			}
+			else
+			{
+				for (int i = count - 1; i >= 0; i--)
+				{
+					if (this._favoriteStations[i].Frequency < current)
+					{
+						index = i;
+						break;
+					}
+				}
+				if (index < 0)
+				{
+					index = count - 1;
+				}
+			}
+			MainForm.FavoriteStation station = this._favoriteStations[index];
+			long target = station.Frequency;
+			DetectorType modeBeforeJump = this._vfo.DetectorType;
+			bool modeChanged = false;
+			if (station.HasMode && modeBeforeJump != station.Mode)
+			{
+				RadioButton radioButton = this.FindModeRadioButton(station.Mode);
+				if (radioButton != null && !radioButton.Checked)
+				{
+					// 直接置 Checked，走和用户点按钮/按快捷键完全相同的既有切换路径；
+					// 这里不单独播报模式，统一放到最后一句里，避免读屏连报两段。
+					radioButton.Checked = true;
+					modeChanged = this._vfo.DetectorType != modeBeforeJump;
+				}
+			}
+			// 模式切完后，界面短暂处在「这个模式上次的状态」上；紧接着用收藏里的快照覆盖，
+			// 带宽、滤波器阶数、静噪、AGC、锁载波这些都回到收藏那一刻的样子。
+			bool stateRestored = false;
+			if (station.HasMode && station.State != null && this._vfo.DetectorType == station.Mode)
+			{
+				this.SetModeState(station.State);
+				stateRestored = true;
+				// 收藏里的带宽是用户明确选定的，和手调带宽同义；置上这个标记，
+				// 启动时那条「用户没动过带宽就恢复模式默认带宽」的兜底才不会把它顶掉。
+				this._bandwidthUserAdjusted = true;
+				// 模式切换那条路径会排一个延后的带宽压实（它用的是模式自己的带宽），
+				// 这里再排一个，排在它后面执行，保证最后落下的是收藏里的带宽。
+				if (this.IsHandleCreated)
+				{
+					DetectorType restoreMode = station.Mode;
+					int restoreBandwidth = station.State[0];
+					this.BeginInvoke(new MethodInvoker(delegate
+					{
+						this.EnforceModeBandwidth(restoreMode, restoreBandwidth);
+					}));
+				}
+			}
+			this.SetFrequency(target, false);
+			long actual = this.Frequency;
+			DetectorType actualMode = this._vfo.DetectorType;
+			bool frequencyChanged = actual != current;
+			string text = "第 " + (index + 1) + " 个收藏，共 " + count + " 个，" + this._accessibilityAnnouncer.FormatFrequency(actual) + "，" + this.DescribeDetectorType(actualMode);
+			if (stateRestored)
+			{
+				text += "，带宽 " + MainForm.FormatBandwidth(this.FilterBandwidth);
+				if (this.SquelchEnabled && (actualMode == DetectorType.NFM || actualMode == DetectorType.AM))
+				{
+					text += "，静噪阈值 " + this.SquelchThreshold;
+				}
+			}
+			if (modeChanged)
+			{
+				text += "，已切换解调模式";
+			}
+			if (frequencyChanged && actual != target)
+			{
+				text += "，已按当前频率范围调整";
+			}
+			if (!frequencyChanged && !modeChanged)
+			{
+				text += "，频率与模式均未变化";
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("FAVORITE JUMP dir=" + direction + " from=" + current + " target=" + target + " actual=" + actual + " storedMode=" + (station.HasMode ? station.Mode.ToString() : "none") + " mode=" + actualMode + " modeChanged=" + (modeChanged ? "1" : "0") + " state=" + (stateRestored ? "restored" : "none") + " bandwidth=" + this.FilterBandwidth + " squelch=" + this.SquelchThreshold + "/" + (this.SquelchEnabled ? "1" : "0") + " index=" + (index + 1) + "/" + count);
+			}
+			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
 		}
 
 		/// <summary>
@@ -4540,11 +5088,11 @@ namespace SDRSharp
 			stringBuilder.Append("，调谐方式 ").Append(this.DescribeTuningStyle());
 			if (this.SquelchEnabled)
 			{
-				stringBuilder.Append("，静噪开，当前").Append(this.IsSquelchOpen ? "有声" : "无声");
+				stringBuilder.Append("，静噪开，阈值 ").Append(this.SquelchThreshold).Append("，当前").Append(this.IsSquelchOpen ? "有声" : "无声");
 			}
 			else
 			{
-				stringBuilder.Append("，静噪关闭");
+				stringBuilder.Append("，静噪关闭，阈值 ").Append(this.SquelchThreshold);
 			}
 			if (this._vfo != null && this._vfo.Muted)
 			{
@@ -4883,7 +5431,9 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
 			text += "F3 增大音量，F4 减小音量。";
+			text += "Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
+			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。";
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
 
@@ -5039,6 +5589,7 @@ namespace SDRSharp
 			this._modeStates[DetectorType.DSB] = Utils.GetIntArraySetting("dsbState", MainForm._defaultDSBState);
 			this._modeStates[DetectorType.CW] = Utils.GetIntArraySetting("cwState", MainForm._defaultCWState);
 			this._modeStates[DetectorType.RAW] = Utils.GetIntArraySetting("rawState", MainForm._defaultRAWState);
+			this.LoadFavoriteStations();
 			ThreadPool.QueueUserWorkItem(this.TuneThreadProc);
 			string stringSetting = Utils.GetStringSetting("stepSizes", "1 Hz,10 Hz,100 Hz,500 Hz,1 kHz,2.5 kHz,5 kHz,6.25 kHz,7.5 kHz,8.33 kHz,9 kHz,10 kHz,12.5 kHz,15 kHz,20 kHz,25 kHz,30 kHz,50 kHz,100 kHz,150 kHz,200 kHz,250 kHz,300 kHz,350 kHz,400 kHz,450 kHz,500 kHz");
 			string[] configuredSteps = stringSetting.Split(',');
@@ -5485,6 +6036,7 @@ namespace SDRSharp
 				this.RestoreCurrentModeBandwidth();
 			}
 			this._modeStates[this._vfo.DetectorType] = this.GetModeState();
+			this.SaveFavoriteStations();
 			Utils.SaveSetting("spectrumAnalyzer.attack", (float)this.sAttackTrackBar.Value / (float)this.sAttackTrackBar.Maximum);
 			Utils.SaveSetting("spectrumAnalyzer.decay", (float)this.sDecayTrackBar.Value / (float)this.sDecayTrackBar.Maximum);
 			Utils.SaveSetting("waterfall.Attack", (float)this.wAttackTrackBar.Value / (float)this.wAttackTrackBar.Maximum);
@@ -6604,6 +7156,20 @@ namespace SDRSharp
 			this.filterBandwidthNumericUpDown.AccessibleDescription = "当前 " + MainForm.FormatBandwidth(this.FilterBandwidth) + "，用上下方向键调整";
 		}
 
+		/// <summary>
+		/// 与带宽框对称：把当前阈值和开关状态写进无障碍描述，
+		/// 屏幕阅读器聚焦该控件时能直接读到"当前多少、开没开"。
+		/// </summary>
+		private void UpdateSquelchAccessibleDescription()
+		{
+			if (this.squelchNumericUpDown == null)
+			{
+				return;
+			}
+			string state = (this.useSquelchCheckBox != null && this.useSquelchCheckBox.Checked) ? "静噪已开启" : "静噪未开启";
+			this.squelchNumericUpDown.AccessibleDescription = "当前 " + (int)this.squelchNumericUpDown.Value + "，" + state + "，用上下方向键调整";
+		}
+
 		private void filterOrderNumericUpDown_ValueChanged(object sender, EventArgs e)
 		{
 			this._vfo.FilterOrder = (int)this.filterOrderNumericUpDown.Value;
@@ -6855,6 +7421,7 @@ namespace SDRSharp
 				this._vfo.SquelchThreshold = (int)this.squelchNumericUpDown.Value;
 				this.NotifyPropertyChanged("SquelchThreshold");
 			}
+			this.UpdateSquelchAccessibleDescription();
 		}
 
 		private void useSquelchCheckBox_CheckedChanged(object sender, EventArgs e)
@@ -6872,6 +7439,7 @@ namespace SDRSharp
 				}
 				this.NotifyPropertyChanged("SquelchEnabled");
 			}
+			this.UpdateSquelchAccessibleDescription();
 		}
 
 		private static int ParseStepSize(string s)
