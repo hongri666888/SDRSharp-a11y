@@ -545,10 +545,17 @@ namespace SDRSharp
 		private const string FavoriteStationsSettingKey = "favoriteStations";
 
 		/// <summary>
+		/// 每个隐藏波段保存自己的解调模式和完整参数快照。
+		/// 与按解调模式共享的 _modeStates 分开，避免在 2 米波段调整 NFM 后
+		/// 切到 70 厘米或其他 NFM 波段时继承同一份参数。
+		/// </summary>
+		private const string BandStatesSettingKey = "bandStates";
+
+		/// <summary>
 		/// 一条收藏记录：频率（赫兹）加收藏时的解调模式和该模式下的全部设置。
 		/// 只记频率是不够的：同一个频点用 FM 能出声，切到 AM 或 CW 就是一片噪声，
 		/// 盲人用户看不到模式指示灯，跳过去只会以为这里没信号；带宽、静噪这些
-		/// 也一样，宽窄差一倍就听不出内容，所以整份设置（GetModeState 的 12 项）都存下来。
+		/// 也一样，宽窄差一倍就听不出内容，所以整份设置（GetModeState 的全部字段）都存下来。
 		/// HasMode 为假表示这条记录是旧格式（只有频率），跳转时不动当前模式；
 		/// State 为 null 表示没有设置快照，只按模式默认状态处理。
 		/// </summary>
@@ -564,10 +571,111 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 一条收藏在配置里保存的设置项个数，必须和 GetModeState 返回的数组长度一致；
-		/// 以后往 GetModeState 里加字段，这里同步加，否则旧记录会被判为无效快照。
+		/// 旧版模式快照长度。配置升级时仍要能读取这 12 项，新增参数使用默认值补齐。
 		/// </summary>
-		private const int FavoriteStateLength = 12;
+		private const int LegacyModeStateLength = 12;
+
+		/// <summary>
+		/// 一条收藏或波段模式快照的完整长度，必须和 GetModeState 返回的数组长度一致。
+		/// 新增字段只能追加到末尾，保证旧收藏、旧波段配置可迁移。
+		/// </summary>
+		private const int FavoriteStateLength = 18;
+
+		/// <summary>
+		/// 隐藏波段预设：只记录范围和解调模式，不记录固定频率、固定带宽或其他参数。
+		/// 频率越界时由活动波段回到范围下限；带宽范围只约束该波段自己的原生解调模式，
+		/// 用户切到其他模式时使用目标模式自己的合法带宽和独立参数。
+		/// </summary>
+		private struct BandPreset
+		{
+			public string Name;
+
+			public long MinimumFrequency;
+
+			public long MaximumFrequency;
+
+			public DetectorType Mode;
+
+			public int MinimumBandwidth;
+
+			public int MaximumBandwidth;
+		}
+
+		private sealed class BandRuntimeState
+		{
+			public DetectorType ActiveMode;
+
+			public readonly Dictionary<DetectorType, int[]> ModeStates = new Dictionary<DetectorType, int[]>();
+
+			public BandRuntimeState(DetectorType mode)
+			{
+				this.ActiveMode = mode;
+			}
+		}
+
+		// 适合 RTL2838/R820T 的常用接收范围。低于 24 MHz 的条目仍经过现有
+		// RTL 直采自动切换路径，实际灵敏度取决于天线和硬件版本。
+		private static readonly MainForm.BandPreset[] _bandPresets = new MainForm.BandPreset[]
+		{
+			new MainForm.BandPreset { Name = "中波广播", MinimumFrequency = 526500L, MaximumFrequency = 1606500L, Mode = DetectorType.AM, MinimumBandwidth = 4500, MaximumBandwidth = 9000 },
+			new MainForm.BandPreset { Name = "业余160米", MinimumFrequency = 1800000L, MaximumFrequency = 2000000L, Mode = DetectorType.LSB, MinimumBandwidth = 2400, MaximumBandwidth = 3000 },
+			new MainForm.BandPreset { Name = "短波120米", MinimumFrequency = 2300000L, MaximumFrequency = 2495000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "短波90米", MinimumFrequency = 3200000L, MaximumFrequency = 3400000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "业余80米", MinimumFrequency = 3500000L, MaximumFrequency = 3900000L, Mode = DetectorType.LSB, MinimumBandwidth = 2400, MaximumBandwidth = 3000 },
+			new MainForm.BandPreset { Name = "短波75米", MinimumFrequency = 3900000L, MaximumFrequency = 4000000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "短波60米", MinimumFrequency = 4750000L, MaximumFrequency = 5060000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "短波49米", MinimumFrequency = 5900000L, MaximumFrequency = 6200000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "业余40米", MinimumFrequency = 7000000L, MaximumFrequency = 7200000L, Mode = DetectorType.LSB, MinimumBandwidth = 2400, MaximumBandwidth = 3000 },
+			new MainForm.BandPreset { Name = "短波41米", MinimumFrequency = 7100000L, MaximumFrequency = 7350000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "短波31米", MinimumFrequency = 9400000L, MaximumFrequency = 9900000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "业余30米", MinimumFrequency = 10100000L, MaximumFrequency = 10150000L, Mode = DetectorType.CW, MinimumBandwidth = 500, MaximumBandwidth = 1000 },
+			new MainForm.BandPreset { Name = "短波25米", MinimumFrequency = 11600000L, MaximumFrequency = 12100000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "短波21/22米", MinimumFrequency = 13570000L, MaximumFrequency = 13870000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "业余20米", MinimumFrequency = 14000000L, MaximumFrequency = 14350000L, Mode = DetectorType.USB, MinimumBandwidth = 2400, MaximumBandwidth = 3000 },
+			new MainForm.BandPreset { Name = "短波19米", MinimumFrequency = 15100000L, MaximumFrequency = 15800000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "短波16米", MinimumFrequency = 17480000L, MaximumFrequency = 17900000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "业余17米", MinimumFrequency = 18068000L, MaximumFrequency = 18168000L, Mode = DetectorType.USB, MinimumBandwidth = 2400, MaximumBandwidth = 3000 },
+			new MainForm.BandPreset { Name = "短波15米", MinimumFrequency = 18900000L, MaximumFrequency = 19020000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "业余15米", MinimumFrequency = 21000000L, MaximumFrequency = 21450000L, Mode = DetectorType.USB, MinimumBandwidth = 2400, MaximumBandwidth = 3000 },
+			new MainForm.BandPreset { Name = "短波13米", MinimumFrequency = 21450000L, MaximumFrequency = 21850000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "业余12米", MinimumFrequency = 24890000L, MaximumFrequency = 24990000L, Mode = DetectorType.USB, MinimumBandwidth = 2400, MaximumBandwidth = 3000 },
+			new MainForm.BandPreset { Name = "短波11米", MinimumFrequency = 25670000L, MaximumFrequency = 26100000L, Mode = DetectorType.AM, MinimumBandwidth = 3000, MaximumBandwidth = 6000 },
+			new MainForm.BandPreset { Name = "业余10米", MinimumFrequency = 28000000L, MaximumFrequency = 29700000L, Mode = DetectorType.USB, MinimumBandwidth = 2400, MaximumBandwidth = 3000 },
+			new MainForm.BandPreset { Name = "业余6米", MinimumFrequency = 50000000L, MaximumFrequency = 54000000L, Mode = DetectorType.NFM, MinimumBandwidth = 10000, MaximumBandwidth = 25000 },
+			new MainForm.BandPreset { Name = "调频广播", MinimumFrequency = 87000000L, MaximumFrequency = 108000000L, Mode = DetectorType.WFM, MinimumBandwidth = 150000, MaximumBandwidth = 250000 },
+			new MainForm.BandPreset { Name = "航空导航 VOR/ILS", MinimumFrequency = 108000000L, MaximumFrequency = 117975000L, Mode = DetectorType.AM, MinimumBandwidth = 6000, MaximumBandwidth = 12000 },
+			new MainForm.BandPreset { Name = "航空通信", MinimumFrequency = 118000000L, MaximumFrequency = 136975000L, Mode = DetectorType.AM, MinimumBandwidth = 8000, MaximumBandwidth = 25000 },
+			new MainForm.BandPreset { Name = "业余2米", MinimumFrequency = 144000000L, MaximumFrequency = 148000000L, Mode = DetectorType.NFM, MinimumBandwidth = 10000, MaximumBandwidth = 25000 },
+			new MainForm.BandPreset { Name = "海事 VHF", MinimumFrequency = 156000000L, MaximumFrequency = 163000000L, Mode = DetectorType.NFM, MinimumBandwidth = 10000, MaximumBandwidth = 25000 },
+			new MainForm.BandPreset { Name = "业余70厘米", MinimumFrequency = 430000000L, MaximumFrequency = 440000000L, Mode = DetectorType.NFM, MinimumBandwidth = 10000, MaximumBandwidth = 25000 },
+			new MainForm.BandPreset { Name = "业余23厘米", MinimumFrequency = 1240000000L, MaximumFrequency = 1300000000L, Mode = DetectorType.NFM, MinimumBandwidth = 10000, MaximumBandwidth = 25000 }
+		};
+
+		private int _activeBandIndex = -1;
+
+		private readonly Dictionary<int, MainForm.BandRuntimeState> _bandRuntimeStates = new Dictionary<int, MainForm.BandRuntimeState>();
+
+		/// <summary>
+		/// 波段切换期间，模式单选事件要从目标波段自己的快照恢复参数，
+		/// 不能回读按解调模式共享的 _modeStates。
+		/// </summary>
+		private int _bandStateApplicationIndex = -1;
+
+		private int[] _bandStateApplicationState;
+
+		/// <summary>波段切换期间暂时屏蔽旧波段范围，避免旧范围钳住目标模式的状态。</summary>
+		private bool _suppressBandConstraint;
+
+		/// <summary>
+		/// 波段切换内部的模式切换不要各自排队压实带宽；
+		/// 由 ApplyBandPreset 统一排队，避免旧回调覆盖新波段。
+		/// </summary>
+		private bool _suppressModeBandwidthEnforce;
+
+		private int _bandTransitionVersion;
+
+		/// <summary>模式或波段的带宽压实版本；只允许最后一次排队操作生效。</summary>
+		private int _modeBandwidthVersion;
 
 		private bool _terminated;
 
@@ -584,6 +692,14 @@ namespace SDRSharp
 		private bool _applyingModeState;
 
 		private bool _bandwidthUserAdjusted;
+
+		/// <summary>
+		/// 键盘切模式的播报推迟到本轮消息处理完、带宽压实之后再发。
+		/// 同步路径上 NumericUpDown 可能被旧值回写一次，抢在压实前播报就会念出错误带宽。
+		/// </summary>
+		private bool _deferModeAnnounce;
+
+		private bool _deferModeAnnounceChanged;
 
 		/// <summary>
 		/// 切模式时收紧带宽上限会让 NumericUpDown 自动把当前宽带值钳下来，
@@ -609,6 +725,54 @@ namespace SDRSharp
 		private int _sourcePanelHeight;
 
 		private int _ifOffset;
+
+		/// <summary>
+		/// F3/F4 的自动重复节流：同方向两次调整至少间隔 VolumeRepeatGuardMs 毫秒。
+		/// 没有这道闸门时，按住不放会按系统重复速率连发（约 30 次/秒），
+		/// 一两秒就把音量冲到上限 60 分贝（增益 10 的 6 次方倍），弱信号随之严重削波，
+		/// 听感反而变小变糊；松开后再按减小键才恢复正常，于是表现为"越大越小"。
+		/// </summary>
+		private int _volumeRepeatTick;
+
+		/// <summary>
+		/// 音频增益链路是否已就绪。构造顺序是 InitializeComponent -> InitializeGUI -> InitializeAccessibility，
+		/// 播报器 _accessibilityAnnouncer 要到 InitializeAccessibility 才创建。而 InitializeGUI 里设置
+		/// DetectorType 会触发单选按钮的 CheckedChanged，一路进到增益重算。此时若直接访问播报器，
+		/// 构造函数就会抛空引用，表现为双击后程序一闪即退。这道闸门让初始化期间的重算一律跳过，
+		/// 等 InitializeAccessibility 结束时再补一次真实应用。
+		/// </summary>
+		private bool _audioGainPipelineReady;
+
+		private int _volumeRepeatKey;
+
+		private const int VolumeRepeatGuardMs = 120;
+
+		/// <summary>
+		/// CW 音调按键一次的步长，同时也是合法值的吸附粒度。
+		/// </summary>
+		private const int CwToneStepHz = 50;
+
+		/// <summary>
+		/// CW 音调绝对值的最小值。取 0 会让音频带通滤波器退化成全零系数：
+		/// Init(BandPass, 0, Q) 里 num2 = sin(0) / (2Q) = 0，b0、b1、b2 全部为零，输出恒为 0；
+		/// 若音频滤波是关的，BFO 停在零频、信号变成纯直流，又会被声卡交流耦合滤掉。
+		/// 两条路都是彻底静音，而且界面上看不出任何原因。50 赫已到人耳可辨的边缘，
+		/// 再低对抄收没有意义，所以正负两侧各留 50 赫的死区，任何输入都进不去。
+		/// </summary>
+		private const int CwToneMinimumAbsHz = 50;
+
+		/// <summary>CW 音调绝对值的上限，与屏幕上数字框的 2000 一致。</summary>
+		private const int CwToneMaximumAbsHz = 2000;
+
+		/// <summary>
+		/// CW 音调的自动重复节流。改音调会让 VFO 置 _needConfigure、下一帧重建 FIR
+		/// 与音频带通，按住不放连续触发会听成一串断续，所以与音量同样的 120 毫秒闸门。
+		/// </summary>
+		private int _cwToneRepeatTick;
+
+		private int _cwToneRepeatKey;
+
+		private const int CwToneRepeatGuardMs = 120;
 
 		private float _usableSpectrumRatio = 0.9f;
 
@@ -769,6 +933,7 @@ namespace SDRSharp
 			}
 			set
 			{
+				value = this.ConstrainBandwidthForActiveBand(value);
 				this.filterBandwidthNumericUpDown.SetBandwidth(MainForm.ClampControlValue(this.filterBandwidthNumericUpDown, value));
 			}
 		}
@@ -3262,6 +3427,9 @@ namespace SDRSharp
 			this.filterBandwidthNumericUpDown.MouseWheel += this.filterBandwidthNumericUpDown_UserInput;
 			this.ApplySpeechFrequencyResolution();
 			base.Activated += this.MainForm_Activated;
+			// 播报器已就绪，从这一刻起音频增益才能按当前解调模式换算并应用。
+			this._audioGainPipelineReady = true;
+			this.ApplyAudioGainForCurrentDetector();
 		}
 
 		/// <summary>
@@ -3496,7 +3664,11 @@ namespace SDRSharp
 				bool ctrl = (Control.ModifierKeys & Keys.Control) == Keys.Control;
 				bool shift = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
 				bool alt = (Control.ModifierKeys & Keys.Alt) == Keys.Alt;
-				if (this._owner._accessibilityAnnouncer.DiagEnabled)
+				// 长按修饰键时系统每 33 毫秒补发一次 KEYDOWN。每补一次就同步写两行日志，
+				// UI 线程会被磁盘 I/O 拖住，表现出来就是"快捷键时灵时不灵"。
+				bool repeatedKey = (m.LParam.ToInt64() & 0x40000000L) != 0L;
+				if (this._owner._accessibilityAnnouncer.DiagEnabled
+					&& !(repeatedKey && MainForm.IsModifierKeyForDiag(key)))
 				{
 					this._owner._accessibilityAnnouncer.Diag("FILTER " + key.ToString() + " ctrl=" + (ctrl ? "1" : "0") + " shift=" + (shift ? "1" : "0") + " alt=" + (alt ? "1" : "0") + " spectrum=" + (this._owner._spectrumReaderActive ? "1" : "0") + " waterfall=" + (this._owner._waterfallReaderActive ? "1" : "0"));
 				}
@@ -3504,22 +3676,27 @@ namespace SDRSharp
 				{
 					return true;
 				}
-				if (key == Keys.F1 && !ctrl)
+				if (key == Keys.F1 && !ctrl && !shift && !alt)
 				{
 					this._owner.AnnounceShortcutHelp();
 					return true;
 				}
-				if (key == Keys.F2 && !ctrl)
+				if (key == Keys.F2 && ctrl && !shift && !alt)
+				{
+					this._owner.AnnounceBandModeStateDetail();
+					return true;
+				}
+				if (key == Keys.F2 && !ctrl && !shift && !alt)
 				{
 					this._owner.AnnounceStatusSummary();
 					return true;
 				}
-				if (key == Keys.F6 && !ctrl)
+				if (key == Keys.F6 && !ctrl && !shift && !alt)
 				{
 					this._owner.ToggleSpectrumReader();
 					return true;
 				}
-				if (key == Keys.F7 && !ctrl)
+				if (key == Keys.F7 && !ctrl && !shift && !alt)
 				{
 					this._owner.ToggleWaterfallReader();
 					return true;
@@ -3530,7 +3707,7 @@ namespace SDRSharp
 					switch (key)
 					{
 						case Keys.F5:
-							if (ctrl)
+							if (ctrl || shift || alt)
 							{
 								waterfallHandled = false;
 							}
@@ -3599,7 +3776,7 @@ namespace SDRSharp
 						this._owner.ExitSpectrumReader();
 						break;
 					case Keys.P:
-						if (ctrl)
+						if (ctrl && !shift && !alt)
 						{
 							this._owner.AnnounceStrongestPeak();
 						}
@@ -3621,10 +3798,22 @@ namespace SDRSharp
 			}
 		}
 
+		/// <summary>
+		/// 纯修饰键。它们的按下与重复在 FILTER 行里已有记录，KEY 行再记一遍只是噪音；
+		/// 长按时每个重复事件都要同步写盘，反而会拖慢按键响应。
+		/// </summary>
+		private static bool IsModifierKeyForDiag(Keys key)
+		{
+			return key == Keys.ControlKey || key == Keys.ShiftKey || key == Keys.Menu
+				|| key == Keys.LControlKey || key == Keys.RControlKey
+				|| key == Keys.LShiftKey || key == Keys.RShiftKey
+				|| key == Keys.LMenu || key == Keys.RMenu;
+		}
+
 		private void MainForm_KeyDown(object sender, KeyEventArgs e)
 		{
 			// 诊断开关打开时记录按键，便于日后排查"某键没反应"这类问题。
-			if (this._accessibilityAnnouncer.DiagEnabled)
+			if (this._accessibilityAnnouncer.DiagEnabled && !MainForm.IsModifierKeyForDiag(e.KeyCode))
 			{
 				this._accessibilityAnnouncer.Diag("KEY " + e.KeyCode.ToString() + " ctrl=" + (e.Control ? "1" : "0") + " shift=" + (e.Shift ? "1" : "0") + " alt=" + (e.Alt ? "1" : "0") + " spectrum=" + (this._spectrumReaderActive ? "1" : "0") + " waterfall=" + (this._waterfallReaderActive ? "1" : "0"));
 			}
@@ -3634,14 +3823,14 @@ namespace SDRSharp
 				e.SuppressKeyPress = true;
 				return;
 			}
-			if (e.KeyCode == Keys.F6)
+			if (e.KeyCode == Keys.F6 && !e.Control && !e.Shift && !e.Alt)
 			{
 				this.ToggleSpectrumReader();
 				e.Handled = true;
 				e.SuppressKeyPress = true;
 				return;
 			}
-			if (e.KeyCode == Keys.F7 && !e.Control)
+			if (e.KeyCode == Keys.F7 && !e.Control && !e.Shift && !e.Alt)
 			{
 				this.ToggleWaterfallReader();
 				e.Handled = true;
@@ -3654,7 +3843,7 @@ namespace SDRSharp
 				switch (e.KeyCode)
 				{
 					case Keys.F5:
-						if (e.Control)
+						if (e.Control || e.Shift || e.Alt)
 						{
 							waterfallHandled = false;
 						}
@@ -3773,6 +3962,12 @@ namespace SDRSharp
 		/// </summary>
 		private bool HandleGlobalNavigationShortcut(Keys key, bool ctrl, bool shift, bool alt)
 		{
+			// 快捷键只有两组：无修饰键和 Ctrl+Shift。其他组合不进入任何一组，
+			// 避免 Shift+F3、Alt+F3 或 Ctrl+F3 被误解释成音量/静噪操作。
+			if (alt || ctrl != shift)
+			{
+				return false;
+			}
 			if (ctrl && shift && !alt)
 			{
 				switch (key)
@@ -3800,6 +3995,15 @@ namespace SDRSharp
 						return true;
 					case Keys.End:
 						this.AdjustBandwidthForKeyboard(-1);
+						return true;
+					// 音调用加号减号：语义即加与减，不必记字母；小键盘的加号减号一并认。
+					case Keys.Oemplus:
+					case Keys.Add:
+						this.AdjustCwToneForKeyboard(1);
+						return true;
+					case Keys.OemMinus:
+					case Keys.Subtract:
+						this.AdjustCwToneForKeyboard(-1);
 						return true;
 					case Keys.Q:
 						this.ToggleSquelchForKeyboard();
@@ -3836,6 +4040,12 @@ namespace SDRSharp
 						return true;
 					case Keys.R:
 						this.SwitchDemodulatorByKeyboard(this.rawRadioButton);
+						return true;
+					case Keys.J:
+						this.JumpBandPreset(-1);
+						return true;
+					case Keys.K:
+						this.JumpBandPreset(1);
 						return true;
 					case Keys.OemQuestion:
 					case Keys.Divide:
@@ -3878,17 +4088,132 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("解调模式不可用", false);
 				return;
 			}
-			bool changed = !radioButton.Checked;
-			if (changed)
+			long frequencyBefore = this.Frequency;
+			DetectorType target = this.GetModeForRadioButton(radioButton);
+			// 快捷键切模式时，若当前波段的原生模式不是它，就一并跳到这个模式的归属波段。
+			// 否则会念出"已切换到 WFM 宽带调频，中波广播，526点5 千赫"这种自相矛盾的组合：
+			// 526.5 千赫是中波广播，那里不该用 WFM，WFM 的归属是调频广播 87 兆赫。
+			int homeBandIndex = this.FindHomeBandForMode(target);
+			int previousBandIndex = this._activeBandIndex;
+			bool relocated = homeBandIndex >= 0 && homeBandIndex != previousBandIndex;
+			if (relocated)
+			{
+				// 先把离开波段的参数存回它自己，再改归属，最后让它把频率拉进自己的范围。
+				this.SaveCurrentBandState();
+				this._activeBandIndex = homeBandIndex;
+				this.SetFrequency(this.Frequency, false);
+				// 借用波段跳转的同一套机制：让下游一律读写目标波段的格子，
+				// 而不是先写进旧波段、事后再搬一遍。
+				this._bandStateApplicationIndex = homeBandIndex;
+				this._bandStateApplicationState = this.GetBandModeState(homeBandIndex, target);
+			}
+			bool changed = this._vfo.DetectorType != target || !radioButton.Checked || relocated;
+			this._deferModeAnnounceChanged = changed;
+			this._deferModeAnnounce = true;
+			if (radioButton.Checked && this._vfo.DetectorType != target)
+			{
+				radioButton.Checked = false;
+			}
+			if (!radioButton.Checked)
 			{
 				radioButton.Checked = true;
 			}
-			string name = radioButton.AccessibleName;
-			if (string.IsNullOrEmpty(name))
+			if (!radioButton.Checked || this._vfo.DetectorType != target)
 			{
-				name = radioButton.Text;
+				this._deferModeAnnounce = false;
+				if (relocated)
+				{
+					this._bandStateApplicationIndex = -1;
+					this._bandStateApplicationState = null;
+					this._activeBandIndex = previousBandIndex;
+				}
+				this._accessibilityAnnouncer.Announce("解调模式切换失败", false);
+				return;
 			}
-			this._accessibilityAnnouncer.Announce((changed ? "已切换到 " : "当前已是 ") + name, false);
+			if (relocated)
+			{
+				// 切换已经完成，移植用的临时快照立刻撤掉，避免影响后续任何一次读写。
+				this._bandStateApplicationIndex = -1;
+				this._bandStateApplicationState = null;
+			}
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				MainForm.BandPreset activeBand = MainForm._bandPresets[this._activeBandIndex];
+				if (frequencyBefore >= activeBand.MinimumFrequency
+					&& frequencyBefore <= activeBand.MaximumFrequency
+					&& this.Frequency != frequencyBefore)
+				{
+					// 恢复模式的步进和吸附设置时不得顺带改掉用户正在收听的频率。
+					this.SetFrequency(frequencyBefore, false);
+				}
+			}
+			string text = this.BuildModeSwitchText(changed);
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("MODE SWITCH target=" + target + " checked=" + (radioButton.Checked ? "1" : "0")
+					+ " actual=" + this._vfo.DetectorType
+					+ " frequencyBefore=" + frequencyBefore
+					+ " frequencyAfter=" + this.Frequency
+					+ " band=" + this._activeBandIndex
+					+ " bandBefore=" + previousBandIndex
+					+ " homeBand=" + homeBandIndex
+					+ " bandwidth=" + this.FilterBandwidth
+					+ " center=" + this._centerFrequency
+					+ " vfoFreq=" + this._vfo.Frequency
+					+ " ifOffset=" + this._vfo.IFOffset
+					+ " filterOffset=" + this.waterfall.FilterOffset
+					+ " text=" + text);
+			}
+			// 播报推迟到带宽压实之后：压实若真改了值，抢在前面念就会和实际不符。
+			// 同步链没排上压实（无窗口句柄等）时，这里立刻补一次，保证不漏播。
+			if (this._deferModeAnnounce)
+			{
+				this._deferModeAnnounce = false;
+				this._accessibilityAnnouncer.Announce(text, false);
+			}
+		}
+
+		/// <summary>
+		/// 如果当前频率落在某个波段内，即使还没有通过 J/K 建立活动波段，
+		/// 也先建立波段约束，保证模式快捷键切换时模式、频率和带宽使用同一套范围。
+		/// </summary>
+		private bool ActivateBandForCurrentFrequency()
+		{
+			if (this._vfo == null)
+			{
+				return false;
+			}
+			long frequency = this.Frequency;
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				MainForm.BandPreset active = MainForm._bandPresets[this._activeBandIndex];
+				if (frequency >= active.MinimumFrequency && frequency <= active.MaximumFrequency)
+				{
+					return false;
+				}
+			}
+			int index = this.FindBandIndexForFrequency(frequency);
+			if (index >= 0)
+			{
+				// 频率跨过波段边界：先把离开的波段自己的参数存回它自己的格子，再改归属。
+				// 否则这些参数会悬空，下一次按模式键被当成新波段的参数写进去。
+				this.SaveCurrentBandState();
+				this._activeBandIndex = index;
+				return true;
+			}
+			return false;
+		}
+
+		private DetectorType GetModeForRadioButton(RadioButton radioButton)
+		{
+			if (radioButton == this.wfmRadioButton) return DetectorType.WFM;
+			if (radioButton == this.nfmRadioButton) return DetectorType.NFM;
+			if (radioButton == this.amRadioButton) return DetectorType.AM;
+			if (radioButton == this.lsbRadioButton) return DetectorType.LSB;
+			if (radioButton == this.usbRadioButton) return DetectorType.USB;
+			if (radioButton == this.dsbRadioButton) return DetectorType.DSB;
+			if (radioButton == this.cwRadioButton) return DetectorType.CW;
+			return DetectorType.RAW;
 		}
 
 		/// <summary>
@@ -3911,6 +4236,552 @@ namespace SDRSharp
 			this.SwitchDemodulatorByKeyboard(target);
 		}
 
+		/// <summary>
+		/// Ctrl+Shift+J/K：在隐藏波段表之间循环。进入波段时使用范围下限作为开始频率，
+		/// 并恢复该波段自己保存的解调模式和完整参数，不与其他波段共享。
+		/// </summary>
+		private void JumpBandPreset(int direction)
+		{
+			if (MainForm._bandPresets.Length == 0 || this._vfo == null)
+			{
+				return;
+			}
+			long currentFrequency = this.Frequency;
+			int index = this._activeBandIndex;
+			if (index < 0)
+			{
+				index = this.FindBandIndexForFrequency(currentFrequency);
+			}
+			if (index < 0)
+			{
+				if (direction > 0)
+				{
+					for (int i = 0; i < MainForm._bandPresets.Length; i++)
+					{
+						if (MainForm._bandPresets[i].MinimumFrequency > currentFrequency)
+						{
+							index = i;
+							break;
+						}
+					}
+					if (index < 0)
+					{
+						index = 0;
+					}
+				}
+				else
+				{
+					for (int i = MainForm._bandPresets.Length - 1; i >= 0; i--)
+					{
+						if (MainForm._bandPresets[i].MaximumFrequency < currentFrequency)
+						{
+							index = i;
+							break;
+						}
+					}
+					if (index < 0)
+					{
+						index = MainForm._bandPresets.Length - 1;
+					}
+				}
+			}
+			else
+			{
+				index = (index + direction + MainForm._bandPresets.Length) % MainForm._bandPresets.Length;
+			}
+			this.ApplyBandPreset(index);
+		}
+
+		private int FindBandIndexForFrequency(long frequency)
+		{
+			for (int i = 0; i < MainForm._bandPresets.Length; i++)
+			{
+				MainForm.BandPreset band = MainForm._bandPresets[i];
+				if (frequency >= band.MinimumFrequency && frequency <= band.MaximumFrequency)
+				{
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		/// <summary>
+		/// 某个解调模式“属于”哪个波段。判据只有一条：波段表里这个波段的原生模式就是它。
+		/// 当前波段已经是这个模式时原地不动；否则取距离当前频率最近的那个归属波段，
+		/// 频率本来就在该波段范围内时距离为 0，因此不会白跳。没有任何波段用这个模式
+		/// （例如 DSB、RAW）时返回 -1，表示留在原地。
+		/// </summary>
+		private int FindHomeBandForMode(DetectorType mode)
+		{
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length
+				&& MainForm._bandPresets[this._activeBandIndex].Mode == mode)
+			{
+				return this._activeBandIndex;
+			}
+			long frequency = this.Frequency;
+			int best = -1;
+			long bestDistance = long.MaxValue;
+			for (int i = 0; i < MainForm._bandPresets.Length; i++)
+			{
+				MainForm.BandPreset band = MainForm._bandPresets[i];
+				if (band.Mode != mode)
+				{
+					continue;
+				}
+				long distance;
+				if (frequency < band.MinimumFrequency)
+				{
+					distance = band.MinimumFrequency - frequency;
+				}
+				else if (frequency > band.MaximumFrequency)
+				{
+					distance = frequency - band.MaximumFrequency;
+				}
+				else
+				{
+					distance = 0L;
+				}
+				if (distance < bestDistance)
+				{
+					bestDistance = distance;
+					best = i;
+				}
+			}
+			return best;
+		}
+
+		private MainForm.BandRuntimeState GetOrCreateBandRuntimeState(int index)
+		{
+			MainForm.BandRuntimeState state;
+			if (!this._bandRuntimeStates.TryGetValue(index, out state) || state == null)
+			{
+				state = new MainForm.BandRuntimeState(MainForm._bandPresets[index].Mode);
+				this._bandRuntimeStates[index] = state;
+			}
+			return state;
+		}
+
+		private static int[] GetDefaultModeStateRaw(DetectorType mode)
+		{
+			switch (mode)
+			{
+			case DetectorType.WFM:
+				return (int[])MainForm._defaultWFMState.Clone();
+			case DetectorType.NFM:
+				return (int[])MainForm._defaultNFMState.Clone();
+			case DetectorType.AM:
+				return (int[])MainForm._defaultAMState.Clone();
+			case DetectorType.LSB:
+			case DetectorType.USB:
+				return (int[])MainForm._defaultSSBState.Clone();
+			case DetectorType.DSB:
+				return (int[])MainForm._defaultDSBState.Clone();
+			case DetectorType.CW:
+				return (int[])MainForm._defaultCWState.Clone();
+			default:
+				return (int[])MainForm._defaultRAWState.Clone();
+			}
+		}
+
+		/// <summary>
+		/// 一个波段第一次使用某个模式时的种子，必须是纯确定性的：同样的波段、同样的模式，
+		/// 任何时候算出来都一样。12 项取模式出厂默认；12–17 项旧配置里没有按模式的默认值，
+		/// 这里给固定出厂值，绝不再从运行期配置里取——否则新波段的初始值会跟着别的波段
+		/// 刚刚拨动的开关走，那还是串台。
+		/// </summary>
+		private static int[] GetDefaultModeStateSeed(DetectorType mode)
+		{
+			int[] raw = MainForm.GetDefaultModeStateRaw(mode);
+			int[] seed = new int[MainForm.FavoriteStateLength];
+			Array.Copy(raw, seed, Math.Min(raw.Length, seed.Length));
+			seed[12] = 1;
+			seed[13] = 0;
+			seed[14] = -100;
+			seed[15] = 100;
+			seed[16] = 0;
+			seed[17] = 0;
+			return MainForm.NormalizeModeState(seed, mode);
+		}
+
+		/// <summary>
+		/// 统一补齐到最新快照长度。旧配置只有前 12 项时，新增项从当前运行配置
+		/// 取一次初始值，此后每个波段、每个模式各存一份，不再互相覆盖。
+		/// </summary>
+		/// <summary>
+		/// 每个解调模式允许的带宽区间。这是全文件唯一的口径：归一化按它钳位，
+		/// 屏幕上的带宽数字框也按它设上下限。两处若各写一套，就会出现
+		/// “快捷键能调到 146 千赫、存进配置却变成 200 千赫”这种自相矛盾。
+		/// </summary>
+		private static void GetModeBandwidthRange(DetectorType mode, out int minimum, out int maximum)
+		{
+			switch (mode)
+			{
+			case DetectorType.WFM:
+				minimum = 100000;
+				maximum = 250000;
+				return;
+			case DetectorType.NFM:
+				minimum = 5000;
+				maximum = 25000;
+				return;
+			case DetectorType.AM:
+				minimum = 3000;
+				maximum = 25000;
+				return;
+			case DetectorType.LSB:
+			case DetectorType.USB:
+				minimum = 500;
+				maximum = 6000;
+				return;
+			case DetectorType.DSB:
+				minimum = 3000;
+				maximum = 12000;
+				return;
+			case DetectorType.CW:
+				minimum = 100;
+				maximum = 2000;
+				return;
+			default:
+				minimum = 1000;
+				maximum = 24000;
+				return;
+			}
+		}
+
+		private static bool IsModeBandwidthValid(DetectorType mode, int bandwidth)
+		{
+			int minimum;
+			int maximum;
+			MainForm.GetModeBandwidthRange(mode, out minimum, out maximum);
+			return bandwidth >= minimum && bandwidth <= maximum;
+		}
+
+		/// <summary>
+		/// 旧版本把其他波段的窄带宽范围套到了 WFM/AM 等模式上，配置里会留下
+		/// 正好等于某个“非本模式波段”边界的值。只对全局模板做一次识别，
+		/// 正常波段自己的模式快照不走这个修复。
+		/// </summary>
+		private static bool LooksLikeForeignBandBandwidth(DetectorType mode, int bandwidth)
+		{
+			for (int i = 0; i < MainForm._bandPresets.Length; i++)
+			{
+				MainForm.BandPreset band = MainForm._bandPresets[i];
+				if (band.Mode != mode && (bandwidth == band.MinimumBandwidth || bandwidth == band.MaximumBandwidth))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private static int[] NormalizeModeState(int[] state, DetectorType mode, bool repairGlobalBandwidth = false)
+		{
+			int[] normalized = new int[MainForm.FavoriteStateLength];
+			int[] defaults = MainForm.GetDefaultModeStateRaw(mode);
+			Array.Copy(defaults, normalized, Math.Min(defaults.Length, normalized.Length));
+			if (state != null && state.Length > 0)
+			{
+				Array.Copy(state, normalized, Math.Min(state.Length, normalized.Length));
+			}
+			int rangeMinimum;
+			int rangeMaximum;
+			MainForm.GetModeBandwidthRange(mode, out rangeMinimum, out rangeMaximum);
+			if (repairGlobalBandwidth
+				&& (!MainForm.IsModeBandwidthValid(mode, normalized[0])
+					|| MainForm.LooksLikeForeignBandBandwidth(mode, normalized[0])))
+			{
+				// 只有旧版全局模板被别的波段污染时才退回模式默认值。
+				normalized[0] = defaults[0];
+			}
+			else if (normalized[0] <= 0)
+			{
+				// 0 或负数只可能来自损坏的配置，按默认值处理。
+				normalized[0] = defaults[0];
+			}
+			else if (normalized[0] < rangeMinimum)
+			{
+				// 波段自己的格子：越界只钳到边界，绝不再改成模式默认值。
+				// 用户听到的、存下的、下次恢复的必须是同一个数。
+				normalized[0] = rangeMinimum;
+			}
+			else if (normalized[0] > rangeMaximum)
+			{
+				normalized[0] = rangeMaximum;
+			}
+			if (state == null || state.Length <= 12)
+			{
+				normalized[12] = Utils.GetBooleanSetting("fmStereo", true) ? 1 : 0;
+			}
+			if (state == null || state.Length <= 13)
+			{
+				normalized[13] = Utils.GetBooleanSetting("filterAudio", false) ? 1 : 0;
+			}
+			if (state == null || state.Length <= 14)
+			{
+				normalized[14] = Utils.GetIntSetting("agcThreshold", -100);
+			}
+			if (state == null || state.Length <= 15)
+			{
+				normalized[15] = Utils.GetIntSetting("agcDecay", 100);
+			}
+			if (state == null || state.Length <= 16)
+			{
+				normalized[16] = Utils.GetIntSetting("agcSlope", 0);
+			}
+			if (state == null || state.Length <= 17)
+			{
+				normalized[17] = Utils.GetBooleanSetting("agcHang", false) ? 1 : 0;
+			}
+			return normalized;
+		}
+
+		private static int[] CloneModeState(int[] state, DetectorType mode)
+		{
+			if (state == null || state.Length < MainForm.LegacyModeStateLength)
+			{
+				return null;
+			}
+			return MainForm.NormalizeModeState(state, mode);
+		}
+
+		/// <summary>
+		/// 取目标波段、目标解调模式自己的快照。存储维度是"波段 × 解调模式"，
+		/// 每个格子只被所属波段读写：缺格子时按本波段自己的定义生成一份并立即落表，
+		/// 因此任何波段、任何模式的参数都不会从别的波段借值。
+		/// </summary>
+		private int[] GetBandModeState(int index, DetectorType mode)
+		{
+			MainForm.BandRuntimeState runtimeState = this.GetOrCreateBandRuntimeState(index);
+			int[] state;
+			if (runtimeState.ModeStates.TryGetValue(mode, out state))
+			{
+				int[] clone = MainForm.CloneModeState(state, mode);
+				if (clone != null)
+				{
+					return clone;
+				}
+			}
+			// 本波段第一次用到这个模式：按本波段自己的定义生成一份，并立刻写进本波段的表。
+			// 绝不回读按模式共享的全局表——那一份是所有波段共用的唯一格子，读它就是在串台。
+			int[] seed = this.CreateBandModeSeed(index, mode);
+			runtimeState.ModeStates[mode] = seed;
+			return (int[])seed.Clone();
+		}
+
+		/// <summary>
+		/// 一个波段第一次使用某个解调模式时的初始快照。基数取该模式的默认值，
+		/// 只有本波段原生模式的带宽再按本波段自己的上下限收一次，因此每个波段的
+		/// 初始值只由它在波段表里的定义决定，与任何其他波段曾经调过什么都不相干。
+		/// </summary>
+		private int[] CreateBandModeSeed(int index, DetectorType mode)
+		{
+			int[] seed = MainForm.GetDefaultModeStateSeed(mode);
+			if (index >= 0 && index < MainForm._bandPresets.Length)
+			{
+				MainForm.BandPreset band = MainForm._bandPresets[index];
+				if (band.Mode == mode)
+				{
+					seed[0] = Math.Max(band.MinimumBandwidth, Math.Min(band.MaximumBandwidth, seed[0]));
+				}
+			}
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("BAND SEED idx=" + index + " mode=" + mode + " bw=" + seed[0]
+					+ " curBand=" + this._activeBandIndex
+					+ " curMode=" + (this._vfo == null ? "null" : this._vfo.DetectorType.ToString()));
+			}
+			return seed;
+		}
+
+		private int[] GetDefaultModeState(DetectorType mode)
+		{
+			return MainForm.NormalizeModeState(MainForm.GetDefaultModeStateRaw(mode), mode);
+		}
+
+		private void SaveBandModeState(int index, DetectorType mode, int[] state)
+		{
+			int[] clone = MainForm.CloneModeState(state, mode);
+			if (clone == null)
+			{
+				return;
+			}
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("BAND SAVE idx=" + index + " mode=" + mode + " bw=" + clone[0] + " curBand=" + this._activeBandIndex + " curMode=" + (this._vfo == null ? "null" : this._vfo.DetectorType.ToString())
+					+ " freq=" + this.Frequency);
+			}
+			MainForm.BandRuntimeState runtimeState = this.GetOrCreateBandRuntimeState(index);
+			runtimeState.ActiveMode = mode;
+			runtimeState.ModeStates[mode] = clone;
+		}
+
+		private void SaveCurrentBandState()
+		{
+			if (this._initializing || this._vfo == null || this._activeBandIndex < 0 || this._activeBandIndex >= MainForm._bandPresets.Length)
+			{
+				return;
+			}
+			this.SaveBandModeState(this._activeBandIndex, this._vfo.DetectorType, this.GetModeState());
+		}
+
+		private void ApplyBandPreset(int index)
+		{
+			if (index < 0 || index >= MainForm._bandPresets.Length)
+			{
+				return;
+			}
+			MainForm.BandPreset band = MainForm._bandPresets[index];
+			// 离开当前波段前只保存这个波段自己的参数；这些值不写入按解调模式共享的表。
+			this.SaveCurrentBandState();
+			MainForm.BandRuntimeState runtimeState = this.GetOrCreateBandRuntimeState(index);
+			int bandVersion = ++this._bandTransitionVersion;
+			int bandwidthVersion = ++this._modeBandwidthVersion;
+			// 进波段一律用波段表给这个波段定的原生模式。记住的“上次用的模式”只用来
+			// 决定进去之后按 Ctrl+Shift+字母 时各自的参数格子，不能决定波段以哪个模式开场，
+			// 否则在 28 兆试过一次 WFM，这个业余段就永远开着 WFM。
+			DetectorType targetMode = band.Mode;
+			RadioButton modeButton = this.FindModeRadioButton(targetMode);
+			if (modeButton == null)
+			{
+				this._accessibilityAnnouncer.Announce("波段模式不可用", false);
+				return;
+			}
+			int[] targetState = this.GetBandModeState(index, targetMode);
+			int previousBandIndex = this._activeBandIndex;
+			bool suppressBandConstraint = this._suppressBandConstraint;
+			bool suppressModeBandwidthEnforce = this._suppressModeBandwidthEnforce;
+			this._suppressBandConstraint = true;
+			this._suppressModeBandwidthEnforce = true;
+			this._bandStateApplicationIndex = index;
+			this._bandStateApplicationState = targetState;
+			try
+			{
+				// 先无干扰地完成模式切换；旧波段范围不能钳住新模式的默认状态。
+				if (modeButton.Checked && this._vfo.DetectorType != targetMode)
+				{
+					modeButton.Checked = false;
+				}
+				this.SelectModeRadioButton(modeButton);
+			}
+			finally
+			{
+				this._suppressBandConstraint = suppressBandConstraint;
+				this._suppressModeBandwidthEnforce = suppressModeBandwidthEnforce;
+				this._bandStateApplicationIndex = -1;
+				this._bandStateApplicationState = null;
+			}
+			if (!modeButton.Checked || this._vfo.DetectorType != targetMode)
+			{
+				this._activeBandIndex = previousBandIndex;
+				this._accessibilityAnnouncer.Announce("波段解调模式切换失败，未改变波段", false);
+				return;
+			}
+			bool suppressStateConstraint = this._suppressBandConstraint;
+			this._suppressBandConstraint = true;
+			try
+			{
+				// 单选按钮已切换解调器；这里重放目标波段自己的快照，
+				// 防止控件中间态或其他波段的参数残留。
+				this.SetModeState(targetState);
+			}
+			finally
+			{
+				this._suppressBandConstraint = suppressStateConstraint;
+			}
+			this._activeBandIndex = index;
+
+			int bandwidth = this.ConstrainBandwidthForActiveBand(this.FilterBandwidth);
+			this.FilterBandwidth = bandwidth;
+			this.ApplyBandwidthToViews();
+			this.SaveCurrentBandState();
+			this._bandwidthUserAdjusted = true;
+			if (this.IsHandleCreated)
+			{
+				this.BeginInvoke(new MethodInvoker(delegate
+				{
+					if (this._bandTransitionVersion == bandVersion
+						&& this._modeBandwidthVersion == bandwidthVersion
+						&& this._activeBandIndex == index)
+					{
+						this.EnforceModeBandwidth(targetMode, bandwidth);
+					}
+				}));
+			}
+
+			this.SetFrequency(band.MinimumFrequency, false);
+			long actualFrequency = this.Frequency;
+			// 和快捷键切模式共用同一份文本：波段，频率，模式，带宽，关键参数。
+			// 参数刚刚由 SetModeState(targetState) 整份应用过，念的就是生效的那一份。
+			string text = "波段 " + this.BuildBandModeStateText();
+			if (actualFrequency != band.MinimumFrequency)
+			{
+				text += "，已按设备范围调整";
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("BAND APPLY idx=" + index + " mode=" + targetMode
+					+ " freq=" + actualFrequency + " bandwidth=" + this.FilterBandwidth
+					+ " text=" + text);
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		private void SelectModeRadioButton(RadioButton target)
+		{
+			if (target == null)
+			{
+				return;
+			}
+			RadioButton[] buttons = new RadioButton[]
+			{
+				this.wfmRadioButton,
+				this.nfmRadioButton,
+				this.amRadioButton,
+				this.lsbRadioButton,
+				this.usbRadioButton,
+				this.dsbRadioButton,
+				this.cwRadioButton,
+				this.rawRadioButton
+			};
+			for (int i = 0; i < buttons.Length; i++)
+			{
+				if (buttons[i] != null && buttons[i] != target && buttons[i].Checked)
+				{
+					buttons[i].Checked = false;
+				}
+			}
+			if (!target.Checked)
+			{
+				target.Checked = true;
+			}
+		}
+
+		private long ConstrainFrequencyForActiveBand(long frequency)
+		{
+			if (this._suppressBandConstraint || this._activeBandIndex < 0 || this._activeBandIndex >= MainForm._bandPresets.Length)
+			{
+				return frequency;
+			}
+			MainForm.BandPreset band = MainForm._bandPresets[this._activeBandIndex];
+			return (frequency < band.MinimumFrequency || frequency > band.MaximumFrequency) ? band.MinimumFrequency : frequency;
+		}
+
+		private int ConstrainBandwidthForActiveBand(int bandwidth)
+		{
+			if (this._suppressBandConstraint || this._activeBandIndex < 0 || this._activeBandIndex >= MainForm._bandPresets.Length)
+			{
+				return bandwidth;
+			}
+			MainForm.BandPreset band = MainForm._bandPresets[this._activeBandIndex];
+			if (this._vfo == null || this._vfo.DetectorType != band.Mode)
+			{
+				// 波段的带宽范围只描述该波段自己的模式。例如 28 兆赫业余10米
+				// 的 2.4–3 千赫范围只约束 USB；临时切到 WFM、AM 时不能套用。
+				return bandwidth;
+			}
+			return Math.Max(band.MinimumBandwidth, Math.Min(band.MaximumBandwidth, bandwidth));
+		}
+
 		private void AdjustTunedFrequency(int direction)
 		{
 			long step = (long)this._stepSize;
@@ -3923,13 +4794,18 @@ namespace SDRSharp
 				step = 1000L;
 			}
 			long previous = this.vfoFrequencyEdit.Frequency;
-			long target = previous + (long)direction * step;
+			long requestedTarget = previous + (long)direction * step;
+			long target = this.ConstrainFrequencyForActiveBand(requestedTarget);
 			this.SetFrequency(target, false);
 			long current = this.vfoFrequencyEdit.Frequency;
 			string text;
 			if (current == previous)
 			{
 				text = "频率未变化，当前 " + this._accessibilityAnnouncer.FormatFrequency(current);
+			}
+			else if (target != requestedTarget)
+			{
+				text = "已超出波段范围，回到 " + MainForm.FormatFrequencyForBand(current) + this.DescribeSamplingSwitchHint();
 			}
 			else
 			{
@@ -3992,6 +4868,10 @@ namespace SDRSharp
 			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
 		}
 
+		/// <summary>
+		/// F3 / F4：音量按 1 分贝递增递减。除自动重复节流外，还补上两端边界播报，
+		/// 否则值顶到 60 之后继续按只会重复念同一个数字，听不出"已经到顶"。
+		/// </summary>
 		private void AdjustVolumeForKeyboard(int direction)
 		{
 			if (this.audioGainTrackBar == null)
@@ -4004,16 +4884,39 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("单位增益已开启，音量不可调", false);
 				return;
 			}
-			int next = Math.Max(this.audioGainTrackBar.Minimum, Math.Min(this.audioGainTrackBar.Maximum, this.audioGainTrackBar.Value + direction));
-			if (next != this.audioGainTrackBar.Value)
+			int now = Environment.TickCount;
+			if (this._volumeRepeatKey == direction && unchecked(now - this._volumeRepeatTick) < MainForm.VolumeRepeatGuardMs)
+			{
+				return;
+			}
+			this._volumeRepeatKey = direction;
+			this._volumeRepeatTick = now;
+			int minimum = this.audioGainTrackBar.Minimum;
+			int maximum = this.audioGainTrackBar.Maximum;
+			int current = this.audioGainTrackBar.Value;
+			int next = Math.Max(minimum, Math.Min(maximum, current + direction));
+			if (next != current)
 			{
 				this.audioGainTrackBar.Value = next;
 			}
+			string text;
+			if (next == current && next >= maximum)
+			{
+				text = "音量 " + next + "，已达最大";
+			}
+			else if (next <= minimum)
+			{
+				text = "音量 " + next + "，已静音";
+			}
+			else
+			{
+				text = "音量 " + next;
+			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SHORTCUT VOLUME dir=" + direction + " value=" + next);
+				this._accessibilityAnnouncer.Diag("SHORTCUT VOLUME dir=" + direction + " from=" + current + " to=" + next + " min=" + minimum + " max=" + maximum);
 			}
-			this._accessibilityAnnouncer.Announce("音量 " + next, false);
+			this._accessibilityAnnouncer.Announce(text, false);
 		}
 
 		/// <summary>
@@ -4180,7 +5083,7 @@ namespace SDRSharp
 				}
 				if (parts.Length > 2)
 				{
-					station.State = MainForm.ParseFavoriteState(parts[2]);
+					station.State = MainForm.ParseFavoriteState(parts[2], station.Mode);
 				}
 				this._favoriteStations.Add(station);
 			}
@@ -4188,17 +5091,107 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 解析一条设置快照（12 个整数，用竖线分隔）。个数不对就当没有，
-		/// 宁可少恢复几项，也不能拿半截数组去写界面。
+		/// 波段参数按“波段序号 + 解调模式”分别保存。活动模式前加 *，
+		/// 这样重新启动后每个波段仍恢复自己上次使用的模式和参数。
 		/// </summary>
-		private static int[] ParseFavoriteState(string token)
+		private void LoadBandRuntimeStates()
+		{
+			this._bandRuntimeStates.Clear();
+			string text = Utils.GetStringSetting(MainForm.BandStatesSettingKey, string.Empty);
+			if (string.IsNullOrEmpty(text))
+			{
+				return;
+			}
+			// 旧版波段快照没有格式标记。只在第一次读取旧格式时修复曾被其他
+			// 波段带宽边界污染的跨模式值；新版本保存后不再反复重置用户选择。
+			bool repairLegacyBandwidth = !text.StartsWith("v2;", StringComparison.Ordinal);
+			string[] entries = text.Split(';');
+			for (int i = 0; i < entries.Length; i++)
+			{
+				string entry = entries[i].Trim();
+				if (entry.Length == 0)
+				{
+					continue;
+				}
+				string[] parts = entry.Split(':');
+				if (parts.Length != 3)
+				{
+					continue;
+				}
+				bool active = parts[1].StartsWith("*", StringComparison.Ordinal);
+				string modeToken = active ? parts[1].Substring(1) : parts[1];
+				int bandIndex;
+				int modeValue;
+				if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out bandIndex)
+					|| bandIndex < 0
+					|| bandIndex >= MainForm._bandPresets.Length
+					|| !int.TryParse(modeToken, NumberStyles.Integer, CultureInfo.InvariantCulture, out modeValue)
+					|| !Enum.IsDefined(typeof(DetectorType), modeValue))
+				{
+					continue;
+				}
+				DetectorType mode = (DetectorType)modeValue;
+				int[] state = MainForm.ParseFavoriteState(parts[2], mode);
+				if (state == null)
+				{
+					continue;
+				}
+				if (repairLegacyBandwidth
+					&& mode != MainForm._bandPresets[bandIndex].Mode
+					&& MainForm.LooksLikeForeignBandBandwidth(mode, state[0]))
+				{
+					state[0] = MainForm.GetDefaultModeStateRaw(mode)[0];
+				}
+				MainForm.BandRuntimeState runtimeState = this.GetOrCreateBandRuntimeState(bandIndex);
+				runtimeState.ModeStates[mode] = state;
+				if (active)
+				{
+					runtimeState.ActiveMode = mode;
+				}
+			}
+		}
+
+		private void SaveBandRuntimeStates()
+		{
+			StringBuilder stringBuilder = new StringBuilder("v2;");
+			for (int i = 0; i < MainForm._bandPresets.Length; i++)
+			{
+				MainForm.BandRuntimeState runtimeState;
+				if (!this._bandRuntimeStates.TryGetValue(i, out runtimeState) || runtimeState == null)
+				{
+					continue;
+				}
+				foreach (KeyValuePair<DetectorType, int[]> pair in runtimeState.ModeStates)
+				{
+					int[] normalizedState = MainForm.CloneModeState(pair.Value, pair.Key);
+					if (normalizedState == null)
+					{
+						continue;
+					}
+					stringBuilder.Append(i).Append(':');
+					if (pair.Key == runtimeState.ActiveMode)
+					{
+						stringBuilder.Append('*');
+					}
+					stringBuilder.Append((int)pair.Key).Append(':');
+					stringBuilder.Append(MainForm.FormatFavoriteState(normalizedState)).Append(';');
+				}
+			}
+			Utils.SaveSetting(MainForm.BandStatesSettingKey, stringBuilder.ToString());
+		}
+
+		/// <summary>
+		/// 解析一条设置快照。旧版 12 项和当前 18 项都接受；旧版缺的末尾字段
+		/// 按目标模式补齐默认值，不能因为升级丢失整条收藏或波段参数。
+		/// </summary>
+		private static int[] ParseFavoriteState(string token, DetectorType mode)
 		{
 			string[] array = token.Trim().Split('|');
-			if (array.Length != MainForm.FavoriteStateLength)
+			if (array.Length < MainForm.LegacyModeStateLength || array.Length > MainForm.FavoriteStateLength)
 			{
 				return null;
 			}
-			int[] state = new int[MainForm.FavoriteStateLength];
+			int[] state = new int[array.Length];
 			for (int i = 0; i < array.Length; i++)
 			{
 				if (!int.TryParse(array[i].Trim(), out state[i]))
@@ -4206,7 +5199,7 @@ namespace SDRSharp
 					return null;
 				}
 			}
-			return state;
+			return MainForm.NormalizeModeState(state, mode);
 		}
 
 		/// <summary>把设置快照拼成竖线分隔的一串，和 ParseFavoriteState 成对使用。</summary>
@@ -4573,11 +5566,118 @@ namespace SDRSharp
 				this.FilterBandwidth = next;
 				this._bandwidthUserAdjusted = true;
 			}
+			// 到顶到底要念出来，否则继续按只会重复同一个数值，听不出已经没有余量。
+			string text;
+			if (next == current && next >= maximum)
+			{
+				text = "带宽 " + MainForm.FormatBandwidth(next) + "，已达最大";
+			}
+			else if (next == current && next <= minimum)
+			{
+				text = "带宽 " + MainForm.FormatBandwidth(next) + "，已达最小";
+			}
+			else
+			{
+				text = "带宽 " + MainForm.FormatBandwidth(next);
+			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT BANDWIDTH dir=" + direction + " current=" + current + " next=" + next + " min=" + minimum + " max=" + maximum);
 			}
-			this._accessibilityAnnouncer.Announce("带宽 " + MainForm.FormatBandwidth(next), false);
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		/// <summary>
+		/// 把任意输入收进 CW 音调的合法值域：负 2000 至负 50、以及 50 至 2000，
+		/// 中间的死区直接跳过，并吸附到 CwToneStepHz 的整数倍。
+		/// 手动输入 0、负 7、733 这类值都在这里规整，保证听到的、存下的、下次恢复的是同一个数。
+		/// </summary>
+		private static int NormalizeCwTone(int value)
+		{
+			if (value > MainForm.CwToneMaximumAbsHz)
+			{
+				value = MainForm.CwToneMaximumAbsHz;
+			}
+			else if (value < -MainForm.CwToneMaximumAbsHz)
+			{
+				value = -MainForm.CwToneMaximumAbsHz;
+			}
+			int snapped = (int)Math.Round((double)value / (double)MainForm.CwToneStepHz, MidpointRounding.AwayFromZero) * MainForm.CwToneStepHz;
+			if (snapped > -MainForm.CwToneMinimumAbsHz && snapped < 0)
+			{
+				return -MainForm.CwToneMinimumAbsHz;
+			}
+			if (snapped >= 0 && snapped < MainForm.CwToneMinimumAbsHz)
+			{
+				return MainForm.CwToneMinimumAbsHz;
+			}
+			return snapped;
+		}
+
+		/// <summary>
+		/// CW 音调的播报文本。符号的物理含义是拍频落在上侧还是下侧，
+		/// 念负 700 赫读屏听不出方向，所以把符号翻译成边带、数字一律取绝对值。
+		/// </summary>
+		private static string FormatCwTone(int hertz)
+		{
+			string side = (hertz < 0) ? "下边带" : "上边带";
+			return "音调 " + Math.Abs(hertz) + " 赫，" + side;
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+加号或减号：CW 音调按 CwToneStepHz 步进。
+		/// 跨零点时直接跳到对侧的最小绝对值，否则两端死区会让正负音调互相切不过去。
+		/// </summary>
+		private void AdjustCwToneForKeyboard(int direction)
+		{
+			if (this.cwShiftNumericUpDown == null)
+			{
+				this._accessibilityAnnouncer.Announce("CW 音调不可用", false);
+				return;
+			}
+			if (this._vfo == null || this._vfo.DetectorType != DetectorType.CW)
+			{
+				this._accessibilityAnnouncer.Announce("CW 音调仅在 CW 等幅报模式下可调", false);
+				return;
+			}
+			int now = Environment.TickCount;
+			if (this._cwToneRepeatKey == direction && unchecked(now - this._cwToneRepeatTick) < MainForm.CwToneRepeatGuardMs)
+			{
+				return;
+			}
+			this._cwToneRepeatKey = direction;
+			this._cwToneRepeatTick = now;
+			int current = MainForm.NormalizeCwTone((int)this.cwShiftNumericUpDown.Value);
+			int next = current + direction * MainForm.CwToneStepHz;
+			if (current >= 0 && next < MainForm.CwToneStepHz)
+			{
+				// 从上侧越过零点：落到下侧的最小绝对值，而不是卡在正 50。
+				next = -MainForm.CwToneMinimumAbsHz;
+			}
+			else if (current < 0 && next > -MainForm.CwToneStepHz)
+			{
+				next = MainForm.CwToneMinimumAbsHz;
+			}
+			next = MainForm.NormalizeCwTone(next);
+			bool reachedEdge = (next == current);
+			if (!reachedEdge)
+			{
+				this.CWShift = next;
+			}
+			string text = MainForm.FormatCwTone(next);
+			if (reachedEdge && next > 0)
+			{
+				text += "，已达最大";
+			}
+			else if (reachedEdge)
+			{
+				text += "，已达最小";
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT CWTONE dir=" + direction + " from=" + current + " to=" + next + " edge=" + (reachedEdge ? "1" : "0"));
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
 		}
 
 		private void AdjustFrontendGain(int direction)
@@ -5147,13 +6247,165 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 一条统一的“当前状态”文本：波段，频率，解调模式，带宽，该模式的关键参数。
+		/// 波段跳转和快捷键切模式都走这一份，保证念出来的顺序、内容永远一致，
+		/// 也保证念的每一项都确实是刚刚应用过的那一份参数。
+		/// </summary>
+		private string BuildBandModeStateText()
+		{
+			StringBuilder stringBuilder = new StringBuilder();
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				stringBuilder.Append(MainForm._bandPresets[this._activeBandIndex].Name).Append('，');
+			}
+			stringBuilder.Append(MainForm.FormatFrequencyForBand(this.Frequency));
+			stringBuilder.Append('，').Append(this.DescribeDemodulator());
+			stringBuilder.Append("，带宽 ").Append(MainForm.FormatBandwidth(this.FilterBandwidth));
+			string extra = this.DescribeModeKeyParameters();
+			if (!string.IsNullOrEmpty(extra))
+			{
+				stringBuilder.Append('，').Append(extra);
+			}
+			return stringBuilder.ToString();
+		}
+
+		private string BuildModeSwitchText(bool changed)
+		{
+			// “无需切换”四个字要说出来：盲人只听到“当前已是 WFM”时，分不清是
+			// 按键没生效，还是本来就在这个模式上。
+			string lead = changed ? "已切换到 " : "无需切换，当前已是 ";
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				return lead + this.BuildBandModeStateText();
+			}
+			string name = this.DescribeDemodulator();
+			if (string.IsNullOrEmpty(name))
+			{
+				name = "解调模式";
+			}
+			return lead + name + "，" + this.BuildBandModeStateText();
+		}
+
+		/// <summary>
+		/// 按模式挑最有辨识度的参数：WFM 说立体声，NFM/AM 说静噪，CW 说音调。
+		/// 其余模式带宽本身就够区分，不额外制造噪音。
+		/// </summary>
+		private string DescribeModeKeyParameters()
+		{
+			if (this._vfo == null)
+			{
+				return null;
+			}
+			switch (this._vfo.DetectorType)
+			{
+			case DetectorType.WFM:
+				return "立体声 " + (this.fmStereoCheckBox.Checked ? "开" : "关");
+			case DetectorType.NFM:
+			case DetectorType.AM:
+			{
+				string text = this.SquelchEnabled ? ("静噪 开，阈值 " + this.SquelchThreshold) : "静噪 关";
+				if (this._vfo.DetectorType == DetectorType.AM)
+				{
+					if (this.lockCarrierCheckBox.Checked)
+					{
+						text += "，同步检波";
+					}
+					if (this.useAntiFadingCheckBox.Checked)
+					{
+						text += "，抗衰落";
+					}
+				}
+				return text;
+			}
+			case DetectorType.CW:
+				return MainForm.FormatCwTone(this.CWShift);
+			default:
+				return null;
+			}
+		}
+
+		/// <summary>
+		/// Ctrl+F2：把当前波段、当前解调模式自己的全部 18 项逐项念一遍。
+		/// 数据取自这个"波段 × 模式"格子里存的那一份，念之前先把屏幕实时值同步进去，
+		/// 所以听到的就是下次进这个波段会恢复的值。
+		/// </summary>
+		private void AnnounceBandModeStateDetail()
+		{
+			this.SaveCurrentBandState();
+			int[] state;
+			string band;
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length && this._vfo != null)
+			{
+				band = MainForm._bandPresets[this._activeBandIndex].Name;
+				state = this.GetBandModeState(this._activeBandIndex, this._vfo.DetectorType);
+			}
+			else
+			{
+				band = "未进入任何波段";
+				state = this.GetModeState();
+			}
+			StringBuilder stringBuilder = new StringBuilder();
+			stringBuilder.Append(band).Append("，").Append(this.DescribeDemodulator())
+				.Append("，本波段本模式独立参数，带宽 ").Append(MainForm.FormatBandwidth(state[0]));
+			stringBuilder.Append("，滤波器 ").Append(this.DescribeFilterTypeName(state[2]))
+				.Append(' ').Append(state[1]).Append(" 阶");
+			stringBuilder.Append("，静噪 ").Append(state[4] == 1 ? ("开，阈值 " + state[3]) : "关");
+			if (state[9] == 1)
+			{
+				stringBuilder.Append("，AGC 开，阈值 ").Append(state[14]).Append(" 分贝，衰减 ").Append(state[15]).Append("，斜率 ").Append(state[16]);
+				stringBuilder.Append(state[17] == 1 ? "，挂起开" : "，挂起关");
+			}
+			else
+			{
+				stringBuilder.Append("，AGC 关");
+			}
+			stringBuilder.Append("，对齐网格 ").Append(state[6] == 1 ? "开" : "关");
+			stringBuilder.Append("，步进 ").Append(this.DescribeStepSizeByIndex(state[7]));
+			stringBuilder.Append("，单增益 ").Append(state[8] == 1 ? "开" : "关");
+			stringBuilder.Append("，同步检波 ").Append(state[10] == 1 ? "开" : "关");
+			stringBuilder.Append("，抗衰落 ").Append(state[11] == 1 ? "开" : "关");
+			stringBuilder.Append("，立体声 ").Append(state[12] == 1 ? "开" : "关");
+			stringBuilder.Append("，音频滤波 ").Append(state[13] == 1 ? "开" : "关");
+			if (this._vfo != null && this._vfo.DetectorType == DetectorType.CW)
+			{
+				stringBuilder.Append("，").Append(MainForm.FormatCwTone(state[5]));
+			}
+			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+		}
+
+		private string DescribeFilterTypeName(int index)
+		{
+			if (this.filterTypeComboBox != null && index >= 0 && index < this.filterTypeComboBox.Items.Count)
+			{
+				return this.filterTypeComboBox.Items[index].ToString();
+			}
+			return "类型 " + index;
+		}
+
+		private string DescribeStepSizeByIndex(int index)
+		{
+			if (this.stepSizeComboBox != null && index >= 0 && index < this.stepSizeComboBox.Items.Count)
+			{
+				return this.stepSizeComboBox.Items[index].ToString();
+			}
+			return (this.stepSizeComboBox == null) ? "未知" : this.stepSizeComboBox.Text;
+		}
+
+		/// <summary>
 		/// F2：把当前关键设置合成一句。盲人看不到界面，改过几项之后没法"扫一眼"确认，
 		/// 只能靠这个随时把状态读出来。只念状态，不念操作方法（操作方法在 F1）。
 		/// </summary>
 		private void AnnounceStatusSummary()
 		{
+			// 朗读必须和存储是同一份数：先把屏幕上的实时值写回本波段本模式的格子，
+			// 再按同一份数据念；否则听到的和下次进这个波段恢复的会是两套值。
+			this.SaveCurrentBandState();
 			StringBuilder stringBuilder = new StringBuilder();
 			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequency(this.vfoFrequencyEdit.Frequency));
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				stringBuilder.Append("，波段 ").Append(MainForm._bandPresets[this._activeBandIndex].Name);
+			}
 			string demodulator = this.DescribeDemodulator();
 			if (demodulator != null)
 			{
@@ -5161,6 +6413,11 @@ namespace SDRSharp
 			}
 			int bandwidth = (this._vfo != null) ? this._vfo.Bandwidth : (int)this.filterBandwidthNumericUpDown.Value;
 			stringBuilder.Append("，带宽 ").Append(MainForm.FormatBandwidth(bandwidth));
+			string modeKeyParameters = this.DescribeModeKeyParameters();
+			if (!string.IsNullOrEmpty(modeKeyParameters))
+			{
+				stringBuilder.Append("，").Append(modeKeyParameters);
+			}
 			string samplingMode = this.DescribeSamplingMode();
 			if (samplingMode != null)
 			{
@@ -5518,6 +6775,23 @@ namespace SDRSharp
 			return whole + "点" + fraction + " " + unitName;
 		}
 
+		/// <summary>
+		/// 波段切换的起始频率需要比 F2 的 0.1 兆赫精度更细，避免 526.5 千赫
+		/// 被读成 500 千赫。该格式只用于波段切换和越界回起点提示。
+		/// </summary>
+		private static string FormatFrequencyForBand(long hertz)
+		{
+			if (hertz < 1000L)
+			{
+				return hertz + " 赫";
+			}
+			if (hertz < 1000000L)
+			{
+				return MainForm.FormatScaledValue(hertz, 1000L, 3, "千赫");
+			}
+			return MainForm.FormatScaledValue(hertz, 1000000L, 6, "兆赫");
+		}
+
 		/// <summary>频率步进不是带宽，保留原有精度，避免 6.25 千赫被误读成 6.3 千赫。</summary>
 		private static string FormatFrequencyStep(int hertz)
 		{
@@ -5576,6 +6850,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
+			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报当前波段的频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
 			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。";
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
@@ -5724,14 +6999,15 @@ namespace SDRSharp
 			this._initializing = true;
 			base.Icon = Resources.mainicon;
 			this._sourcePanelHeight = this.sourceCollapsiblePanel.Height;
-			this._modeStates[DetectorType.WFM] = Utils.GetIntArraySetting("wfmState", MainForm._defaultWFMState);
-			this._modeStates[DetectorType.NFM] = Utils.GetIntArraySetting("nfmState", MainForm._defaultNFMState);
-			this._modeStates[DetectorType.AM] = Utils.GetIntArraySetting("amState", MainForm._defaultAMState);
-			this._modeStates[DetectorType.LSB] = Utils.GetIntArraySetting("lsbState", MainForm._defaultSSBState);
-			this._modeStates[DetectorType.USB] = Utils.GetIntArraySetting("usbState", MainForm._defaultSSBState);
-			this._modeStates[DetectorType.DSB] = Utils.GetIntArraySetting("dsbState", MainForm._defaultDSBState);
-			this._modeStates[DetectorType.CW] = Utils.GetIntArraySetting("cwState", MainForm._defaultCWState);
-			this._modeStates[DetectorType.RAW] = Utils.GetIntArraySetting("rawState", MainForm._defaultRAWState);
+			this._modeStates[DetectorType.WFM] = MainForm.NormalizeModeState(Utils.GetIntArraySetting("wfmState", null), DetectorType.WFM, true);
+			this._modeStates[DetectorType.NFM] = MainForm.NormalizeModeState(Utils.GetIntArraySetting("nfmState", null), DetectorType.NFM, true);
+			this._modeStates[DetectorType.AM] = MainForm.NormalizeModeState(Utils.GetIntArraySetting("amState", null), DetectorType.AM, true);
+			this._modeStates[DetectorType.LSB] = MainForm.NormalizeModeState(Utils.GetIntArraySetting("lsbState", null), DetectorType.LSB, true);
+			this._modeStates[DetectorType.USB] = MainForm.NormalizeModeState(Utils.GetIntArraySetting("usbState", null), DetectorType.USB, true);
+			this._modeStates[DetectorType.DSB] = MainForm.NormalizeModeState(Utils.GetIntArraySetting("dsbState", null), DetectorType.DSB, true);
+			this._modeStates[DetectorType.CW] = MainForm.NormalizeModeState(Utils.GetIntArraySetting("cwState", null), DetectorType.CW, true);
+			this._modeStates[DetectorType.RAW] = MainForm.NormalizeModeState(Utils.GetIntArraySetting("rawState", null), DetectorType.RAW, true);
+			this.LoadBandRuntimeStates();
 			this.LoadFavoriteStations();
 			ThreadPool.QueueUserWorkItem(this.TuneThreadProc);
 			string stringSetting = Utils.GetStringSetting("stepSizes", "1 Hz,10 Hz,100 Hz,500 Hz,1 kHz,2.5 kHz,5 kHz,6.25 kHz,7.5 kHz,8.33 kHz,9 kHz,10 kHz,12.5 kHz,15 kHz,20 kHz,25 kHz,30 kHz,50 kHz,100 kHz,150 kHz,200 kHz,250 kHz,300 kHz,350 kHz,400 kHz,450 kHz,500 kHz");
@@ -5833,6 +7109,10 @@ namespace SDRSharp
 			this.lockCarrierCheckBox_CheckedChanged(null, null);
 			this.useAntiFadingCheckBox.Checked = Utils.GetBooleanSetting("useAntiFading");
 			this.useAntiFadingCheckBox_CheckedChanged(null, null);
+			// 全局控件先按配置初始化，再恢复当前解调模式的完整快照；
+			// 否则 AGC、立体声、音频滤波等模式参数会被旧的全局值覆盖。
+			this.SetModeState(this._modeStates[this._vfo.DetectorType]);
+			this.ApplyBandwidthToViews();
 			int[] intArraySetting = Utils.GetIntArraySetting("windowPosition", null);
 			if (intArraySetting != null)
 			{
@@ -5926,9 +7206,49 @@ namespace SDRSharp
 			this.menuSpacerPanel.Visible = visible;
 			this.rightTableLayoutPanel.Visible = visible;
 			this._tooltip.SetToolTip(this.toggleMenuButton, "菜单");
+			// 启动时先把当前频率归到它所属的波段。否则 _activeBandIndex 会一直是 -1：
+			// F2 不念波段名、Ctrl+F2 说“未进入任何波段”，而保存又跳过波段表，
+			// 读写的都是所有波段共用的那一份全局模板——这就是“念的不是当前波段”的来源。
+			this.ActivateBandForCurrentFrequency();
 			this.RestoreCurrentModeBandwidth();
 			this._bandwidthUserAdjusted = false;
 			this._initializing = false;
+			// 最后一步：把解调模式归到本波段自己的原生模式。
+			this.AlignModeWithActiveBand();
+		}
+
+		/// <summary>
+		/// 启动时把解调模式对齐到当前波段在波段表里定义的原生模式。
+		/// 全局 detectorType 记的是“上次退出时用的模式”，可能是在别的波段临时试的
+		/// （例如在 28 兆试过 WFM 200 千赫）。照它开场，业余10米 就会以 WFM 启动。
+		/// 频率不动，只切模式并把该波段该模式的参数整份应用。
+		/// </summary>
+		private void AlignModeWithActiveBand()
+		{
+			if (this._vfo == null || this._initializing)
+			{
+				return;
+			}
+			if (this._activeBandIndex < 0 || this._activeBandIndex >= MainForm._bandPresets.Length)
+			{
+				return;
+			}
+			DetectorType native = MainForm._bandPresets[this._activeBandIndex].Mode;
+			if (this._vfo.DetectorType == native)
+			{
+				return;
+			}
+			RadioButton modeButton = this.FindModeRadioButton(native);
+			if (modeButton == null)
+			{
+				return;
+			}
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("BAND ALIGN idx=" + this._activeBandIndex + " from=" + this._vfo.DetectorType
+					+ " to=" + native + " freq=" + this.Frequency);
+			}
+			this.SelectModeRadioButton(modeButton);
 		}
 
 		private void LoadSource(string name, string fqdn, int access)
@@ -6174,11 +7494,17 @@ namespace SDRSharp
 			{
 				value.Close();
 			}
-			if (!this._bandwidthUserAdjusted)
+			// 退出是落盘点，不是校准点：直接以 VFO 里的实际值为准写回本波段。
+			// 原先这里先把带宽"恢复成规范值"再存，会把刚调好的值顶回模式默认值。
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{
-				this.RestoreCurrentModeBandwidth();
+				this.SaveCurrentBandState();
 			}
-			this._modeStates[this._vfo.DetectorType] = this.GetModeState();
+			else
+			{
+				this._modeStates[this._vfo.DetectorType] = this.GetModeState();
+			}
+			this.SaveBandRuntimeStates();
 			this.SaveFavoriteStations();
 			Utils.SaveSetting("spectrumAnalyzer.attack", (float)this.sAttackTrackBar.Value / (float)this.sAttackTrackBar.Maximum);
 			Utils.SaveSetting("spectrumAnalyzer.decay", (float)this.sDecayTrackBar.Value / (float)this.sDecayTrackBar.Maximum);
@@ -6191,6 +7517,10 @@ namespace SDRSharp
 			Utils.SaveSetting("spectrumStyle", this.spectrumStyleComboBox.SelectedIndex);
 			Utils.SaveSetting("fftView", this.viewComboBox.SelectedIndex);
 			Utils.SaveSetting("fftResolution", this.fftResolutionComboBox.SelectedIndex);
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("EXIT detector=" + this.DetectorType + " freq=" + this.Frequency + " band=" + this._activeBandIndex + " bandwidth=" + this.FilterBandwidth + " snap=" + (this.SnapToGrid ? "1" : "0") + " stepIndex=" + this.stepSizeComboBox.SelectedIndex + " userAdj=" + (this._bandwidthUserAdjusted ? "1" : "0"));
+			}
 			Utils.SaveSetting("detectorType", (int)this.DetectorType);
 			Utils.SaveSetting("useAGC", this.agcCheckBox.Checked);
 			Utils.SaveSetting("agcThreshold", (int)this.agcThresholdNumericUpDown.Value);
@@ -6252,6 +7582,12 @@ namespace SDRSharp
 				Utils.SaveSetting("rightSplitter", this._oldRightSplitterPosition);
 			}
 			Utils.SaveSetting("menuIsHidden", !this.scrollPanel.Visible);
+			// 诊断日志改为后台批量落盘，退出前必须显式收尾，
+			// 否则最后不到一个刷盘窗口（200 毫秒）的记录会随进程一起丢掉。
+			if (this._accessibilityAnnouncer != null)
+			{
+				this._accessibilityAnnouncer.ShutdownDiag();
+			}
 		}
 
 		private void toggleMenuButton_Click(object sender, EventArgs e)
@@ -6865,10 +8201,36 @@ namespace SDRSharp
 			return MainForm.ParseSampleRate(this.sampleRateComboBox.Text);
 		}
 
+		/// <summary>
+		/// 按当前解调模式重算一次实际音频增益。
+		/// AM 包络里的直流已经在 AmDetector 里扣掉，界面刻度可以原样当分贝用，
+		/// 不再需要按模式做任何折算；切模式后仍要重算一次，
+		/// 保证从 WFM 带过来的值在 AM 上立刻生效，不会沿用上一次的换算结果。
+		/// </summary>
+		private void ApplyAudioGainForCurrentDetector()
+		{
+			if (!this._audioGainPipelineReady)
+			{
+				return;
+			}
+			if (this.audioGainTrackBar == null || this._streamControl == null)
+			{
+				return;
+			}
+			int uiValue = this.audioGainTrackBar.Value;
+			this._streamControl.AudioGain = (float)uiValue;
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				DetectorType gainDetector = (this._vfo == null) ? DetectorType.WFM : this._vfo.DetectorType;
+				this._accessibilityAnnouncer.Diag("AUDIO GAIN ui=" + uiValue + " applied=" + uiValue + " scale=" + (this._streamControl.ScaleOutput ? "1" : "0") + " detector=" + gainDetector);
+			}
+		}
+
 		private void audioGainTrackBar_ValueChanged(object sender, EventArgs e)
 		{
-			this._streamControl.AudioGain = (float)this.audioGainTrackBar.Value;
-			if (this.audioGainTrackBar.Value == this.audioGainTrackBar.Minimum)
+			int uiValue = this.audioGainTrackBar.Value;
+			this.ApplyAudioGainForCurrentDetector();
+			if (uiValue == this.audioGainTrackBar.Minimum)
 			{
 				this._vfo.Muted = true;
 				this._tooltip.SetToolTip(this.audioGainTrackBar, "已静音");
@@ -6876,7 +8238,7 @@ namespace SDRSharp
 			else
 			{
 				this._vfo.Muted = false;
-				this._tooltip.SetToolTip(this.audioGainTrackBar, this.audioGainTrackBar.Value + " 分贝");
+				this._tooltip.SetToolTip(this.audioGainTrackBar, uiValue + " 分贝");
 			}
 			this.UpdateMuteButton();
 			this.NotifyPropertyChanged("AudioGain");
@@ -7023,6 +8385,12 @@ namespace SDRSharp
 		{
 			if (!this._initializing)
 			{
+				long constrainedFrequency = this.ConstrainFrequencyForActiveBand(e.Frequency);
+				if (constrainedFrequency != e.Frequency)
+				{
+					e.Frequency = constrainedFrequency;
+					this._accessibilityAnnouncer.Announce("已超出波段范围，回到 " + MainForm.FormatFrequencyForBand(constrainedFrequency), false);
+				}
 				if (!this.SourceIsTunable)
 				{
 					float num = (float)this.spectrumAnalyzer.DisplayCenterFrequency - 0.5f * (float)this.spectrumAnalyzer.DisplayedBandwidth;
@@ -7089,6 +8457,7 @@ namespace SDRSharp
 
 		public void SetFrequency(long frequency, bool onlyMoveCenterFrequency)
 		{
+			frequency = this.ConstrainFrequencyForActiveBand(frequency);
 			if (onlyMoveCenterFrequency && this._tuningStyle == TuningStyle.Free)
 			{
 				long num = frequency - this.vfoFrequencyEdit.Frequency;
@@ -7192,6 +8561,7 @@ namespace SDRSharp
 			{
 				return false;
 			}
+			frequency = this.ConstrainFrequencyForActiveBand(frequency);
 			frequency = this.ApplyFrequencyBoundaries(frequency, 0L);
 			frequency = Math.Max(frequency, (long)((float)this._usableSpectrumWidth * this._tuningLimit));
 			this.waterfall.CenterFrequency = frequency;
@@ -7265,7 +8635,20 @@ namespace SDRSharp
 				// 上限收紧引发的自动钳位，不是真实带宽变更；目标值由 SetModeState 写入。
 				return;
 			}
+			int requestedBandwidth = (int)this.filterBandwidthNumericUpDown.Value;
+			int constrainedBandwidth = this.ConstrainBandwidthForActiveBand(requestedBandwidth);
+			if (constrainedBandwidth != requestedBandwidth)
+			{
+				this.filterBandwidthNumericUpDown.SetBandwidth(constrainedBandwidth);
+				return;
+			}
 			this.ApplyBandwidthToViews();
+			// 每调一次就刷新这一格：Ctrl+F2 念的、下次进这个波段恢复的、退出落盘的
+			// 永远是同一份，不会出现“刚调完，念的还是旧值”。
+			if (!this._initializing && !this._applyingModeState)
+			{
+				this.SaveCurrentBandState();
+			}
 		}
 
 		/// <summary>
@@ -7428,11 +8811,42 @@ namespace SDRSharp
 			{
 				return;
 			}
-			// 只保存"真正要离开"的那个模式的参数，不再按 _vfo 当前值盲存，
-			// 避免把当前界面上的带宽写进另一个模式的档位。
+			int contextBandIndex = -1;
+			bool bandActivatedNow = false;
+			if (!this._initializing)
+			{
+				contextBandIndex = this._bandStateApplicationIndex;
+				if (contextBandIndex < 0)
+				{
+					bandActivatedNow = this.ActivateBandForCurrentFrequency();
+					contextBandIndex = this._activeBandIndex;
+				}
+			}
+			// 只推进版本号，让此前按别的模式排下的压实作废；本次的压实与播报不拿它当判据。
+			// 原因：一次按键可能触发两次 CheckedChanged（单选按钮组先取消旧的、再选中新的），
+			// 第二次会把版本号再推进一格，于是第一次排好的压实和播报全部作废——
+			// 表现就是"切了模式既没有播报，带宽也没跟着变"。
+			this._modeBandwidthVersion++;
+			// 只保存"真正要离开"的那个模式的参数。在已进入的波段里保存到该波段自己的表；
+			// 波段外仍沿用原来的按解调模式参数表。
 			if (!this._initializing && this._vfo.DetectorType != target)
 			{
-				this._modeStates[this._vfo.DetectorType] = this.GetModeState();
+				if (contextBandIndex >= 0)
+				{
+					if (this._bandStateApplicationIndex < 0)
+					{
+						// 只保存确实属于这个波段的实时参数。刚由频率识别出来的波段不算：
+						// 那一刻屏幕上的参数属于上一个波段，写进来就是跨波段串值。
+						if (!bandActivatedNow)
+						{
+							this.SaveBandModeState(contextBandIndex, this._vfo.DetectorType, this.GetModeState());
+						}
+					}
+				}
+				else
+				{
+					this._modeStates[this._vfo.DetectorType] = this.GetModeState();
+				}
 			}
 			this._vfo.DetectorType = target;
 			switch (target)
@@ -7470,7 +8884,22 @@ namespace SDRSharp
 			{
 				this._suppressBandwidthSync = suppressBandwidthSync;
 			}
-			int[] modeState = this._modeStates[target];
+			int[] modeState = null;
+			if (this._bandStateApplicationIndex >= 0)
+			{
+				modeState = MainForm.CloneModeState(this._bandStateApplicationState, target);
+			}
+			if (modeState == null && contextBandIndex >= 0)
+			{
+				modeState = this.GetBandModeState(contextBandIndex, target);
+			}
+			if (modeState == null)
+			{
+				if (!this._modeStates.TryGetValue(target, out modeState))
+				{
+					modeState = this.GetDefaultModeState(target);
+				}
+			}
 			this.SetModeState(modeState);
 			// 钳位被抑制后，若目标带宽恰好等于钳位值，ValueChanged 不会触发，
 			// 这里显式同步一次，避免 VFO / 瀑布 / 频谱停留在上一个模式的带宽。
@@ -7478,14 +8907,39 @@ namespace SDRSharp
 			this._bandwidthUserAdjusted = false;
 			// 同一轮消息里，滤波器的图形控件可能按旧带宽回写一次，把刚设好的值顶掉。
 			// 这里在消息处理完之后再压实一次，保证切完就是该模式自己的带宽。
-			int wantedBandwidth = Math.Min(modeState[0], (int)this.filterBandwidthNumericUpDown.Maximum);
-			if (this.IsHandleCreated)
+			int wantedBandwidth = this.ConstrainBandwidthForActiveBand(Math.Min(modeState[0], (int)this.filterBandwidthNumericUpDown.Maximum));
+			if (this.IsHandleCreated && !this._suppressModeBandwidthEnforce)
 			{
 				this.BeginInvoke(new MethodInvoker(delegate
 				{
-					this.EnforceModeBandwidth(target, wantedBandwidth);
+					if (this._vfo.DetectorType == target
+						&& (contextBandIndex < 0 || this._activeBandIndex == contextBandIndex))
+					{
+						this.EnforceModeBandwidth(target, wantedBandwidth);
+					}
 				}));
 			}
+			// 键盘切换的播报排在压实之后：BeginInvoke 先进先出，念出去的就是最终生效值。
+			if (this._deferModeAnnounce && !this._initializing && this.IsHandleCreated)
+			{
+				this._deferModeAnnounce = false;
+				bool announceChanged = this._deferModeAnnounceChanged;
+				DetectorType announceMode = target;
+				this.BeginInvoke(new MethodInvoker(delegate
+				{
+					// 只认"现在还是不是这次切到的模式"。版本号会被第二次 CheckedChanged 推进，
+					// 用它当判据会让这次切换一声不响。
+					if (this._vfo.DetectorType == announceMode)
+					{
+						this._accessibilityAnnouncer.Announce(this.BuildModeSwitchText(announceChanged), false);
+					}
+				}));
+			}
+			if (contextBandIndex >= 0)
+			{
+				this.SaveBandModeState(contextBandIndex, target, this.GetModeState());
+			}
+			this.ApplyAudioGainForCurrentDetector();
 			this.NotifyPropertyChanged("DetectorType");
 			// 配置落盘从同步路径移出：先完成切换和播报，再把最终模式写回配置。
 			// 关闭时 MainForm_Closing 仍会同步保存一次。
@@ -7517,6 +8971,10 @@ namespace SDRSharp
 			this._detectorTypeSaveQueued = false;
 			try
 			{
+				if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("MODE SAVE detector=" + this._vfo.DetectorType + " freq=" + this.Frequency + " band=" + this._activeBandIndex);
+				}
 				Utils.SaveSetting("detectorType", (int)this._vfo.DetectorType);
 			}
 			catch (Exception)
@@ -7557,6 +9015,9 @@ namespace SDRSharp
 
 		private void UpdateFilterBandwidth()
 		{
+			int modeMinimum;
+			int modeMaximum;
+			MainForm.GetModeBandwidthRange(this._vfo.DetectorType, out modeMinimum, out modeMaximum);
 			switch (this._vfo.DetectorType)
 			{
 			case DetectorType.WFM:
@@ -7574,6 +9035,26 @@ namespace SDRSharp
 				this.filterBandwidthNumericUpDown.Maximum = ((this._streamControl.AudioSampleRate == 0.0) ? (this._minOutputSampleRate / 2) : ((int)Math.Min(this._streamControl.AudioSampleRate, (double)this._minOutputSampleRate) / 2));
 				break;
 			}
+			// 上下限收进本模式的合法区间。改值会触发 ValueChanged，这里先挡住，
+			// 真正的目标值由随后的 SetModeState 写入。
+			bool suppressBandwidthSync = this._suppressBandwidthSync;
+			this._suppressBandwidthSync = true;
+			try
+			{
+				if (this.filterBandwidthNumericUpDown.Maximum > modeMaximum)
+				{
+					this.filterBandwidthNumericUpDown.Maximum = modeMaximum;
+				}
+				this.filterBandwidthNumericUpDown.Minimum = modeMinimum;
+				if (this.filterBandwidthNumericUpDown.Maximum < modeMinimum)
+				{
+					this.filterBandwidthNumericUpDown.Maximum = modeMinimum;
+				}
+			}
+			finally
+			{
+				this._suppressBandwidthSync = suppressBandwidthSync;
+			}
 		}
 
 		private void fmStereoCheckBox_CheckedChanged(object sender, EventArgs e)
@@ -7584,7 +9065,21 @@ namespace SDRSharp
 
 		private void cwShiftNumericUpDown_ValueChanged(object sender, EventArgs e)
 		{
-			this._vfo.CWToneShift = (int)this.cwShiftNumericUpDown.Value;
+			if (this._vfo == null)
+			{
+				return;
+			}
+			int raw = (int)this.cwShiftNumericUpDown.Value;
+			int normalized = MainForm.NormalizeCwTone(raw);
+			if (normalized != raw)
+			{
+				// 0 落在死区里：音频带通会退化成全零系数，或 BFO 停在零频让信号变成直流，
+				// 两条都是静音且界面上看不出原因。写回合法值会再触发一次本方法，
+				// 而 NormalizeCwTone 是幂等的，第二次进来 raw 已经合法，走下面的正常路径。
+				this.cwShiftNumericUpDown.Value = normalized;
+				return;
+			}
+			this._vfo.CWToneShift = normalized;
 			this.NotifyPropertyChanged("CWShift");
 		}
 
@@ -7710,7 +9205,7 @@ namespace SDRSharp
 				{
 					this.waterfall.StepSize = num;
 					this.spectrumAnalyzer.StepSize = num;
-					if (this.snapFrequencyCheckBox.Checked && this.SourceIsTunable)
+					if (this.snapFrequencyCheckBox.Checked && this.SourceIsTunable && !this._applyingModeState)
 					{
 						long frequency = (this._centerFrequency + num / 2) / num * num;
 						this.UpdateCenterFrequency(frequency, false, false);
@@ -7742,6 +9237,7 @@ namespace SDRSharp
 			{
 				this._bandwidthUserAdjusted = true;
 			}
+			e.Bandwidth = this.ConstrainBandwidthForActiveBand(e.Bandwidth);
 			if ((decimal)e.Bandwidth < this.filterBandwidthNumericUpDown.Minimum)
 			{
 				e.Bandwidth = (int)this.filterBandwidthNumericUpDown.Minimum;
@@ -7797,7 +9293,7 @@ namespace SDRSharp
 		private int[] GetModeState()
 		{
 			bool squelchSupported = this._vfo != null && MainForm.SupportsSquelch(this._vfo.DetectorType);
-			return new int[12]
+			return new int[MainForm.FavoriteStateLength]
 			{
 				this.FilterBandwidth,
 				this.FilterOrder,
@@ -7810,7 +9306,13 @@ namespace SDRSharp
 				this.unityGainCheckBox.Checked ? 1 : 0,
 				this.agcCheckBox.Checked ? 1 : 0,
 				this.lockCarrierCheckBox.Checked ? 1 : 0,
-				this.useAntiFadingCheckBox.Checked ? 1 : 0
+				this.useAntiFadingCheckBox.Checked ? 1 : 0,
+				this.fmStereoCheckBox.Checked ? 1 : 0,
+				this.filterAudioCheckBox.Checked ? 1 : 0,
+				this.AgcThreshold,
+				this.AgcDecay,
+				this.AgcSlope,
+				this.agcUseHangCheckBox.Checked ? 1 : 0
 			};
 		}
 
@@ -7843,6 +9345,18 @@ namespace SDRSharp
 				this.lockCarrierCheckBox_CheckedChanged(null, null);
 				this.useAntiFadingCheckBox.Checked = (state[11] == 1);
 				this.useAntiFadingCheckBox_CheckedChanged(null, null);
+				this.fmStereoCheckBox.Checked = (state[12] == 1);
+				this.fmStereoCheckBox_CheckedChanged(null, null);
+				this.filterAudioCheckBox.Checked = (state[13] == 1);
+				this.filterAudioCheckBox_CheckStateChanged(null, null);
+				this.agcThresholdNumericUpDown.Value = MainForm.ClampControlValue(this.agcThresholdNumericUpDown, state[14]);
+				this.agcThresholdNumericUpDown_ValueChanged(null, null);
+				this.agcDecayNumericUpDown.Value = MainForm.ClampControlValue(this.agcDecayNumericUpDown, state[15]);
+				this.agcDecayNumericUpDown_ValueChanged(null, null);
+				this.agcSlopeNumericUpDown.Value = MainForm.ClampControlValue(this.agcSlopeNumericUpDown, state[16]);
+				this.agcSlopeNumericUpDown_ValueChanged(null, null);
+				this.agcUseHangCheckBox.Checked = (state[17] == 1);
+				this.agcUseHangCheckBox_CheckedChanged(null, null);
 			}
 			finally
 			{
@@ -7865,6 +9379,7 @@ namespace SDRSharp
 			{
 				wanted = limit;
 			}
+			wanted = this.ConstrainBandwidthForActiveBand(wanted);
 			if (this.FilterBandwidth != wanted)
 			{
 				bool applying = this._applyingModeState;
@@ -7878,6 +9393,14 @@ namespace SDRSharp
 					this._applyingModeState = applying;
 				}
 			}
+			// 压实改的是控件，格子不会被 ValueChanged 顺带刷新（那段被 _applyingModeState 挡住了）。
+			// 压实完必须把最终值写回"这个波段这个模式"的格子：否则屏幕上已经是 150 千赫，
+			// 格子里还留着 200 千赫，切走再切回来又变回 200，表现就是"参数没保存"。
+			if (!this._initializing
+				&& this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				this.SaveBandModeState(this._activeBandIndex, mode, this.GetModeState());
+			}
 		}
 
 		private void RestoreCurrentModeBandwidth()
@@ -7887,7 +9410,15 @@ namespace SDRSharp
 				return;
 			}
 			int[] state;
-			if (this._modeStates.TryGetValue(this._vfo.DetectorType, out state) && state != null && state.Length > 0)
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				state = this.GetBandModeState(this._activeBandIndex, this._vfo.DetectorType);
+			}
+			else if (!this._modeStates.TryGetValue(this._vfo.DetectorType, out state))
+			{
+				state = null;
+			}
+			if (state != null && state.Length > 0)
 			{
 				if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
 				{

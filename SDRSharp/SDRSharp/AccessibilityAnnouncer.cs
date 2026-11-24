@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Configuration;
 using System.Diagnostics;
 using System.Globalization;
@@ -57,6 +58,37 @@ namespace SDRSharp
 		private readonly Stopwatch _diagWatch = new Stopwatch();
 		private int _diagLastState = -1;
 		private bool _diagRunning;
+
+		// ---- 诊断日志异步写入 ----
+		// 原实现每写一行就 File.AppendAllText 一次，等于一次 open → write → close，
+		// 外加每次重新解析目录并 Directory.Exists。实测单行 0.575 毫秒，
+		// 日志峰值 54 行每秒时 UI 线程每秒被吃掉约 31 毫秒，表现为长按快捷键偶发失灵。
+		// 改成 UI 线程只入队，后台线程批量落盘：UI 侧成本是常数级，磁盘再慢也堵不住界面。
+		private readonly ConcurrentQueue<string> _diagQueue = new ConcurrentQueue<string>();
+
+		private readonly System.Threading.AutoResetEvent _diagSignal = new System.Threading.AutoResetEvent(false);
+
+		private readonly object _diagWriterLock = new object();
+
+		private System.Threading.Thread _diagWriterThread;
+
+		private StreamWriter _diagWriter;
+
+		private long _diagBytesWritten;
+
+		private long _diagDropped;
+
+		private volatile bool _diagWriterStop;
+
+		/// <summary>单个日志文件的体积上限。超过就轮转为 .1，磁盘上最多留两份。</summary>
+		private const int DiagMaxFileBytes = 4 * 1024 * 1024;
+
+		/// <summary>后台批量落盘的间隔。进程异常终止时最多丢失这个窗口内的日志。</summary>
+		private const int DiagFlushIntervalMs = 200;
+
+		/// <summary>队列积压上限。磁盘极端卡顿时丢弃最旧条目，避免内存无限增长。</summary>
+		private const int DiagQueueHighWater = 8192;
+
 		private string _pendingText;
 		private DateTime _lastSpoken = DateTime.MinValue;
 
@@ -85,6 +117,15 @@ namespace SDRSharp
 			{
 				this._diagTimer.Interval = 20;
 				this._diagTimer.Tick += this.DiagTimer_Tick;
+				// 写线程起不来只影响日志，绝不能让主程序因此启动失败。
+				try
+				{
+					this.StartDiagWriter();
+					AppDomain.CurrentDomain.ProcessExit += this.DiagProcessExit;
+				}
+				catch (Exception)
+				{
+				}
 			}
 			this._debounceTimer.Interval = (this._debounceMs > 0) ? this._debounceMs : 1;
 			this._debounceTimer.Tick += this.DebounceTimer_Tick;
@@ -382,15 +423,16 @@ namespace SDRSharp
 			}
 		}
 
-		/// <summary>
-		/// 写一行诊断日志。仅在 A11y.DiagLog=true 时动作，任何异常都吞掉，绝不影响播报。
-		/// </summary>
 		/// <summary>诊断日志是否开启。关闭时调用方应跳过文本拼接，避免无谓开销。</summary>
 		internal bool DiagEnabled
 		{
 			get { return this._diagEnabled; }
 		}
 
+		/// <summary>
+		/// 写一行诊断日志。仅在 A11y.DiagLog=true 时动作：只把整行放进队列，
+		/// 由后台线程批量落盘，本方法不碰磁盘，任何异常都吞掉，绝不影响播报。
+		/// </summary>
 		internal void Diag(string message)
 		{
 			if (!this._diagEnabled)
@@ -399,16 +441,230 @@ namespace SDRSharp
 			}
 			try
 			{
+				// 时间戳带日期：这份日志跨天追加，只有时分秒无法分辨是哪一次运行。
+				string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + "  " + message + "\r\n";
+				// 磁盘卡死导致队列积压时丢最旧的，保住最新的现场；丢弃条数会在退出时汇总成一行。
+				if (this._diagQueue.Count >= AccessibilityAnnouncer.DiagQueueHighWater)
+				{
+					string dropped;
+					if (this._diagQueue.TryDequeue(out dropped))
+					{
+						System.Threading.Interlocked.Increment(ref this._diagDropped);
+					}
+				}
+				this._diagQueue.Enqueue(line);
+				this._diagSignal.Set();
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		/// <summary>启动后台写日志线程。只有 A11y.DiagLog=true 时才调用。</summary>
+		private void StartDiagWriter()
+		{
+			lock (this._diagWriterLock)
+			{
+				if (this._diagWriterThread != null)
+				{
+					return;
+				}
+				this._diagWriterStop = false;
+				System.Threading.Thread thread = new System.Threading.Thread(this.DiagWriterLoop);
+				thread.IsBackground = true;
+				thread.Name = "A11yDiagWriter";
+				this._diagWriterThread = thread;
+				thread.Start();
+			}
+		}
+
+		/// <summary>
+		/// 后台写线程主体：有信号或超时就醒来，把队列里已有的条目一次写成一批，
+		/// 但最多每 DiagFlushIntervalMs 毫秒才真正 Flush 一次，
+		/// 否则等于把"逐行开关文件"换成了"逐行刷盘"，开销只是换了个位置。
+		/// </summary>
+		private void DiagWriterLoop()
+		{
+			StringBuilder batch = new StringBuilder(8192);
+			DateTime lastFlush = DateTime.UtcNow;
+			while (!this._diagWriterStop)
+			{
+				this._diagSignal.WaitOne(AccessibilityAnnouncer.DiagFlushIntervalMs);
+				this.DrainDiagQueue(batch);
+				if (batch.Length > 0)
+				{
+					this.WriteDiagBatch(batch);
+					batch.Length = 0;
+				}
+				if ((DateTime.UtcNow - lastFlush).TotalMilliseconds >= (double)AccessibilityAnnouncer.DiagFlushIntervalMs)
+				{
+					this.FlushDiagWriter();
+					lastFlush = DateTime.UtcNow;
+				}
+			}
+			// 收尾：残留条目写完再关文件，保证退出前的日志不丢。
+			this.DrainDiagQueue(batch);
+			if (batch.Length > 0)
+			{
+				this.WriteDiagBatch(batch);
+				batch.Length = 0;
+			}
+			long dropped = System.Threading.Interlocked.Exchange(ref this._diagDropped, 0L);
+			if (dropped > 0L)
+			{
+				this.WriteDiagBatch(new StringBuilder("DIAG DROPPED count=" + dropped.ToString(CultureInfo.InvariantCulture) + "\r\n"));
+			}
+			this.FlushDiagWriter();
+			this.CloseDiagWriter();
+		}
+
+		/// <summary>把队列里当前已有的条目全部取到 batch。</summary>
+		private void DrainDiagQueue(StringBuilder batch)
+		{
+			string item;
+			while (this._diagQueue.TryDequeue(out item))
+			{
+				batch.Append(item);
+			}
+		}
+
+		private void WriteDiagBatch(StringBuilder batch)
+		{
+			try
+			{
+				if (!this.EnsureDiagWriter())
+				{
+					return;
+				}
+				string text = batch.ToString();
+				this._diagWriter.Write(text);
+				this._diagBytesWritten += (long)Encoding.UTF8.GetByteCount(text);
+				if (this._diagBytesWritten >= (long)AccessibilityAnnouncer.DiagMaxFileBytes)
+				{
+					this.RotateDiagFile();
+				}
+			}
+			catch (Exception)
+			{
+				// 写失败就丢弃当前句柄，下次写入时重建，不让异常冒到后台线程外。
+				this.CloseDiagWriter();
+			}
+		}
+
+		private bool EnsureDiagWriter()
+		{
+			if (this._diagWriter != null)
+			{
+				return true;
+			}
+			try
+			{
 				string directory = Path.GetDirectoryName(this._diagPath);
 				if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
 				{
 					Directory.CreateDirectory(directory);
 				}
-				File.AppendAllText(this._diagPath, DateTime.Now.ToString("HH:mm:ss.fff") + "  " + message + "\r\n", Encoding.UTF8);
+				// FileShare.Read：写的时候外部判读脚本仍可读取，不必等程序退出。
+				FileStream stream = new FileStream(this._diagPath, FileMode.Append, FileAccess.Write, FileShare.Read);
+				this._diagBytesWritten = stream.Length;
+				// UTF8Encoding(false)：不写 BOM，轮转出来的新文件从头就是可解析的纯 UTF-8。
+				this._diagWriter = new StreamWriter(stream, new UTF8Encoding(false));
+				return true;
+			}
+			catch (Exception)
+			{
+				this._diagWriter = null;
+				return false;
+			}
+		}
+
+		/// <summary>超过体积上限时改名为 .1（旧 .1 直接删除，只留一份历史），再重开空文件。</summary>
+		private void RotateDiagFile()
+		{
+			this.FlushDiagWriter();
+			this.CloseDiagWriter();
+			try
+			{
+				string rolled = this._diagPath + ".1";
+				if (File.Exists(rolled))
+				{
+					File.Delete(rolled);
+				}
+				if (File.Exists(this._diagPath))
+				{
+					File.Move(this._diagPath, rolled);
+				}
 			}
 			catch (Exception)
 			{
 			}
+			this._diagBytesWritten = 0L;
+			this.EnsureDiagWriter();
+		}
+
+		private void FlushDiagWriter()
+		{
+			try
+			{
+				if (this._diagWriter != null)
+				{
+					this._diagWriter.Flush();
+				}
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		private void CloseDiagWriter()
+		{
+			try
+			{
+				if (this._diagWriter != null)
+				{
+					this._diagWriter.Flush();
+					this._diagWriter.Dispose();
+				}
+			}
+			catch (Exception)
+			{
+			}
+			this._diagWriter = null;
+		}
+
+		/// <summary>
+		/// 停止后台写线程并落盘。窗体关闭与进程退出都会调用，可重复调用。
+		/// </summary>
+		internal void ShutdownDiag()
+		{
+			if (!this._diagEnabled)
+			{
+				return;
+			}
+			System.Threading.Thread thread;
+			lock (this._diagWriterLock)
+			{
+				thread = this._diagWriterThread;
+				this._diagWriterThread = null;
+			}
+			if (thread == null)
+			{
+				return;
+			}
+			this._diagWriterStop = true;
+			this._diagSignal.Set();
+			try
+			{
+				thread.Join(1500);
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		private void DiagProcessExit(object sender, EventArgs e)
+		{
+			this.ShutdownDiag();
 		}
 
 		/// <summary>
