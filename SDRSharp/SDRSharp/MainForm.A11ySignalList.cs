@@ -112,24 +112,31 @@ namespace SDRSharp
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SIGNAL LIST refresh count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " bins=" + this._signalListBinCount + " center=" + this._signalListCenterFrequency);
+				this._accessibilityAnnouncer.Diag("SIGNAL LIST refresh count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " bins=" + this._signalListBinCount + " center=" + this._signalListCenterFrequency + " merge=" + this.ResolveSignalMergeWidth());
 			}
 			return true;
 		}
 
 		/// <summary>
-		/// 合并后的信号清单。三处播报共用这一份口径——启动、频谱区入口、信号列表。
-		/// 各算各的会念出「启动说有 12 个、按 F8 只有 4 个」这种自相矛盾。
-		/// </summary>
-		/// <summary>
-		/// 列表去重粒度：取半个显示带宽。
-		/// 调频台占 200 千赫，同一个台在频谱上会散成好几个峰，半个带宽刚好把散开的峰收拢；
-		/// 中波带宽 8.8 千赫，格子 4.4 千赫，小于九千赫的台距，相邻台不会被吞。
+		/// 列表去重粒度：取半个信道带宽，并以三个点位作为下限。
+		/// 基准是解调滤波器带宽（中波 8 点 8 千赫、调频 180 千赫），不是频谱显示带宽——
+		/// 显示带宽在中波接近两兆，减半就是九百多千赫，整个波段会被并成一两条。
+		/// 三点位下限保证 SSB、CW 这类窄带模式不会把一个峰拆成好几条。
 		/// 去重宽度与播报精度无关，改精度不会让列表条目数抖动。
 		/// </summary>
 		private long ResolveSignalMergeWidth()
 		{
-			long num = (long)((double)this.spectrumAnalyzer.DisplayedBandwidth / 2.0);
+			long bins = (long)this.spectrumAnalyzer.SpectrumBinCount;
+			if (bins < 1L)
+			{
+				bins = 1L;
+			}
+			long floor = ((long)this.spectrumAnalyzer.DisplayedBandwidth / bins) * 3L;
+			long num = (long)this.FilterBandwidth / 2L;
+			if (num < floor)
+			{
+				num = floor;
+			}
 			if (num < 1000L)
 			{
 				num = 1000L;
@@ -137,6 +144,10 @@ namespace SDRSharp
 			return num;
 		}
 
+		/// <summary>
+		/// 合并后的信号清单。三处播报共用这一份口径——启动、频谱区入口、信号列表。
+		/// 各算各的会念出「启动说有 12 个、按 F8 只有 4 个」这种自相矛盾。
+		/// </summary>
 		private bool CollectSignalsAboveNoise(out long[] frequencies, out float[] levels)
 		{
 			frequencies = new long[0];

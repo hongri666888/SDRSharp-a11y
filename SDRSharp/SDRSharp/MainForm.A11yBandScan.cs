@@ -23,12 +23,6 @@ namespace SDRSharp
 		/// <summary>循环扫描每轮之间的停顿（毫秒），刚好够念一句轮次播报。</summary>
 		private const int ScanLoopPauseMs = 2000;
 
-		/// <summary>
-		/// 扫描结果去重半径（赫兹）。同一信号落在相邻两片边缘时会重复，
-		/// 用一个足够粗的固定值合并掉；不跟播报精度走，免得精度一细结果就翻倍。
-		/// </summary>
-		private const long ScanMergeWidthHz = 100000L;
-
 		private bool _scanActive;
 		private bool _scanLoop;
 		private System.Windows.Forms.Timer _scanTimer;
@@ -258,6 +252,7 @@ namespace SDRSharp
 			{
 				return;
 			}
+			long mergeWidth = this.ResolveSignalMergeWidth();
 			for (int i = 0; i < frequencies.Length; i++)
 			{
 				long frequency = frequencies[i];
@@ -271,7 +266,7 @@ namespace SDRSharp
 					return;
 				}
 				float level = levels[i];
-				// 去重半径取一个显示精度，而不是格式化字符串完全相等：
+				// 去重半径与信号列表同口径：半个信道带宽，下限三个点位。
 				// 同一个台在相邻两片的落点差几个点位，恰好跨过取整边界就变成两条，
 				// 循环扫描时这类边界重复每轮都会多攒一条。
 				int existing = -1;
@@ -282,7 +277,7 @@ namespace SDRSharp
 					{
 						gap = -gap;
 					}
-					if (gap <= MainForm.ScanMergeWidthHz)
+					if (gap <= mergeWidth)
 					{
 						existing = j;
 						break;
