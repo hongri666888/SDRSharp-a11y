@@ -4218,6 +4218,7 @@ namespace SDRSharp
 				// 切换已经完成，移植用的临时快照立刻撤掉，避免影响后续任何一次读写。
 				this._bandStateApplicationIndex = -1;
 				this._bandStateApplicationState = null;
+				this.RestoreBandVolumeForActiveBand();
 			}
 			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{
@@ -4282,6 +4283,7 @@ namespace SDRSharp
 				// 否则这些参数会悬空，下一次按模式键被当成新波段的参数写进去。
 				this.SaveCurrentBandState();
 				this._activeBandIndex = index;
+				this.RestoreBandVolumeForActiveBand();
 				return true;
 			}
 			return false;
@@ -4772,6 +4774,7 @@ namespace SDRSharp
 				this._suppressBandConstraint = suppressStateConstraint;
 			}
 			this._activeBandIndex = index;
+			this.RestoreBandVolumeForActiveBand();
 
 			int bandwidth = this.ConstrainBandwidthForActiveBand(this.FilterBandwidth);
 			this.FilterBandwidth = bandwidth;
@@ -7148,6 +7151,7 @@ namespace SDRSharp
 			this._modeStates[DetectorType.RAW] = MainForm.NormalizeModeState(Utils.GetIntArraySetting("rawState", null), DetectorType.RAW, true);
 			this.LoadBandRuntimeStates();
 			this.LoadFavoriteStations();
+			this.LoadBandVolumes();
 			ThreadPool.QueueUserWorkItem(this.TuneThreadProc);
 			string stringSetting = Utils.GetStringSetting("stepSizes", "1 Hz,10 Hz,100 Hz,500 Hz,1 kHz,2.5 kHz,5 kHz,6.25 kHz,7.5 kHz,8.33 kHz,9 kHz,10 kHz,12.5 kHz,15 kHz,20 kHz,25 kHz,30 kHz,50 kHz,100 kHz,150 kHz,200 kHz,250 kHz,300 kHz,350 kHz,400 kHz,450 kHz,500 kHz");
 			string[] configuredSteps = stringSetting.Split(',');
@@ -7655,6 +7659,7 @@ namespace SDRSharp
 			}
 			this.SaveBandRuntimeStates();
 			this.SaveFavoriteStations();
+			this.SaveBandVolumes();
 			Utils.SaveSetting("spectrumAnalyzer.attack", (float)this.sAttackTrackBar.Value / (float)this.sAttackTrackBar.Maximum);
 			Utils.SaveSetting("spectrumAnalyzer.decay", (float)this.sDecayTrackBar.Value / (float)this.sDecayTrackBar.Maximum);
 			Utils.SaveSetting("waterfall.Attack", (float)this.wAttackTrackBar.Value / (float)this.wAttackTrackBar.Maximum);
@@ -8383,6 +8388,7 @@ namespace SDRSharp
 		{
 			int uiValue = this.audioGainTrackBar.Value;
 			this.ApplyAudioGainForCurrentDetector();
+			this.RememberCurrentBandVolume();
 			if (uiValue == this.audioGainTrackBar.Minimum)
 			{
 				this._vfo.Muted = true;
