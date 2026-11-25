@@ -10,13 +10,21 @@ namespace SDRSharp
 		/// 之前只有 Ctrl+Shift+F5 一个开关，参数只能靠 Tab 摸到 NumericUpDown 才能改，
 		/// 对读屏用户等于不可达。三个参数决定弱信号能否听清、强信号会不会炸，
 		/// 短波衰落时衰减时间尤其影响听感。
-		/// 步进：阈值 5 分贝、衰减 50 毫秒、斜率 1。
+		/// 步进：粗调（Ctrl+Shift）阈值 5 分贝、衰减 50 毫秒、斜率 1；
+		/// 精调（Ctrl+Alt）阈值 1 分贝、衰减 10 毫秒、斜率仍是 1（本来就没有更细的台阶）。
+		/// 粗调负责快速跨越量程，精调负责临门一脚，两套步进共用同一条写入通路。
 		/// 自动增益关闭时也允许改：这些是预设值，先调好再开是正常用法，
 		/// 首次调的时候补一句提示，免得以为没生效。
 		/// </summary>
 		private const int AgcThresholdStepDb = 5;
 		private const int AgcDecayStepMs = 50;
 		private const int AgcSlopeStep = 1;
+		/// <summary>
+		/// 精调步进。阈值 1 分贝是 AGC 能表现出的最小差别量级；
+		/// 衰减 10 毫秒在短波衰落时能听出快慢区别，再小就淹没在抖动里了。
+		/// </summary>
+		private const int AgcThresholdFineStepDb = 1;
+		private const int AgcDecayFineStepMs = 10;
 
 		/// <summary>
 		/// 撞墙播报的最小间隔。按住键时 Windows 以 30 毫秒一次重复触发，
@@ -28,19 +36,21 @@ namespace SDRSharp
 		private string _agcWallKey;
 		private DateTime _agcWallAt;
 
-		private void AdjustAgcThresholdForKeyboard(int direction)
+		private void AdjustAgcThresholdForKeyboard(int direction, bool fine)
 		{
 			this.AdjustAgcParameterForKeyboard(this.agcThresholdNumericUpDown, direction,
-				MainForm.AgcThresholdStepDb, "自动增益阈值", "threshold", string.Empty, true);
+				fine ? MainForm.AgcThresholdFineStepDb : MainForm.AgcThresholdStepDb,
+				"自动增益阈值", "threshold", string.Empty, true);
 		}
 
-		private void AdjustAgcDecayForKeyboard(int direction)
+		private void AdjustAgcDecayForKeyboard(int direction, bool fine)
 		{
 			this.AdjustAgcParameterForKeyboard(this.agcDecayNumericUpDown, direction,
-				MainForm.AgcDecayStepMs, "自动增益衰减", "decay", " 毫秒", false);
+				fine ? MainForm.AgcDecayFineStepMs : MainForm.AgcDecayStepMs,
+				"自动增益衰减", "decay", " 毫秒", false);
 		}
 
-		private void AdjustAgcSlopeForKeyboard(int direction)
+		private void AdjustAgcSlopeForKeyboard(int direction, bool fine)
 		{
 			this.AdjustAgcParameterForKeyboard(this.agcSlopeNumericUpDown, direction,
 				MainForm.AgcSlopeStep, "自动增益斜率", "slope", string.Empty, false);

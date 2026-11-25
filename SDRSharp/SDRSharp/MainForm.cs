@@ -4041,13 +4041,17 @@ namespace SDRSharp
 		/// </summary>
 		private bool HandleGlobalNavigationShortcut(Keys key, bool ctrl, bool shift, bool alt)
 		{
-			// 快捷键只有两组：无修饰键和 Ctrl+Shift。其他组合不进入任何一组，
-			// 避免 Shift+F3、Alt+F3 或 Ctrl+F3 被误解释成音量/静噪操作。
-			if (alt || ctrl != shift)
+			// 快捷键三组：无修饰键、Ctrl+Shift（粗调）、Ctrl+Alt（精调）。
+			// 其他组合不进入任何一组，避免 Shift+F3、Alt+F3 或 Ctrl+F3 被误解释成音量/静噪操作。
+			// 精调不能再叠一个 Shift：Ctrl+Shift+F3 到 F12 已经全部占用，没有空位可加。
+			bool plainGroup = !ctrl && !shift && !alt;
+			bool coarseGroup = ctrl && shift && !alt;
+			bool fineGroup = ctrl && alt && !shift;
+			if (!plainGroup && !coarseGroup && !fineGroup)
 			{
 				return false;
 			}
-			if (ctrl && shift && !alt)
+			if (coarseGroup)
 			{
 				switch (key)
 				{
@@ -4088,10 +4092,10 @@ namespace SDRSharp
 						this.ToggleSquelchForKeyboard();
 						return true;
 					case Keys.F3:
-						this.AdjustSquelchForKeyboard(1);
+						this.AdjustSquelchForKeyboard(1, MainForm.SquelchCoarseStep);
 						return true;
 					case Keys.F4:
-						this.AdjustSquelchForKeyboard(-1);
+						this.AdjustSquelchForKeyboard(-1, MainForm.SquelchCoarseStep);
 						return true;
 					case Keys.F5:
 						this.ToggleAgcForKeyboard();
@@ -4099,22 +4103,22 @@ namespace SDRSharp
 					// AGC 参数：阈值 F6/F7、衰减 F8/F9、斜率 F11/F12。
 					// 跳过 F10 是有意的：F10 是系统级“激活菜单”键，可能被 WinForms 提前吃掉。
 					case Keys.F6:
-						this.AdjustAgcThresholdForKeyboard(1);
+						this.AdjustAgcThresholdForKeyboard(1, false);
 						return true;
 					case Keys.F7:
-						this.AdjustAgcThresholdForKeyboard(-1);
+						this.AdjustAgcThresholdForKeyboard(-1, false);
 						return true;
 					case Keys.F8:
-						this.AdjustAgcDecayForKeyboard(1);
+						this.AdjustAgcDecayForKeyboard(1, false);
 						return true;
 					case Keys.F9:
-						this.AdjustAgcDecayForKeyboard(-1);
+						this.AdjustAgcDecayForKeyboard(-1, false);
 						return true;
 					case Keys.F11:
-						this.AdjustAgcSlopeForKeyboard(1);
+						this.AdjustAgcSlopeForKeyboard(1, false);
 						return true;
 					case Keys.F12:
-						this.AdjustAgcSlopeForKeyboard(-1);
+						this.AdjustAgcSlopeForKeyboard(-1, false);
 						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
@@ -4172,7 +4176,40 @@ namespace SDRSharp
 						return true;
 				}
 			}
-			if (!ctrl && !shift && !alt)
+			// Ctrl+Alt 精调：同一批参数，步进更小。粗调负责快速跨越，精调负责临门一脚。
+			// 只给原本台阶偏粗的三项开口；带宽与 CW 音调的步进本来就够细，不重复开口。
+			if (fineGroup)
+			{
+				switch (key)
+				{
+					case Keys.F3:
+						this.AdjustSquelchForKeyboard(1, MainForm.SquelchFineStep);
+						return true;
+					case Keys.F4:
+						this.AdjustSquelchForKeyboard(-1, MainForm.SquelchFineStep);
+						return true;
+					case Keys.F6:
+						this.AdjustAgcThresholdForKeyboard(1, true);
+						return true;
+					case Keys.F7:
+						this.AdjustAgcThresholdForKeyboard(-1, true);
+						return true;
+					case Keys.F8:
+						this.AdjustAgcDecayForKeyboard(1, true);
+						return true;
+					case Keys.F9:
+						this.AdjustAgcDecayForKeyboard(-1, true);
+						return true;
+					case Keys.F11:
+						this.AdjustAgcSlopeForKeyboard(1, true);
+						return true;
+					case Keys.F12:
+						this.AdjustAgcSlopeForKeyboard(-1, true);
+						return true;
+				}
+				return false;
+			}
+			if (plainGroup)
 			{
 				if (key == Keys.F3)
 				{
@@ -5081,11 +5118,18 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// Ctrl+Shift+F3 / F4：静噪阈值按 5 递增递减，范围取控件的 0 到 100。
+		/// 静噪阈值步进：粗调五（Ctrl+Shift+F3/F4），精调一（Ctrl+Alt+F3/F4）。
+		/// 为什么不让粗调直接用一：范围 0 到 100，从 0 调到 100 要按一百次，实际没法用。
+		/// </summary>
+		private const int SquelchCoarseStep = 5;
+		private const int SquelchFineStep = 1;
+
+		/// <summary>
+		/// Ctrl+Shift+F3 / F4 粗调、Ctrl+Alt+F3 / F4 精调，范围取控件的 0 到 100。
 		/// 静噪关闭时只改显示值、不写 VFO（阈值保持 0），避免"开关显示关闭却实际生效"。
 		/// 连按只念最终值，避免播报互相打断。
 		/// </summary>
-		private void AdjustSquelchForKeyboard(int direction)
+		private void AdjustSquelchForKeyboard(int direction, int step)
 		{
 			if (this.squelchNumericUpDown == null || this._vfo == null)
 			{
@@ -5100,7 +5144,7 @@ namespace SDRSharp
 			int minimum = (int)this.squelchNumericUpDown.Minimum;
 			int maximum = (int)this.squelchNumericUpDown.Maximum;
 			int current = (int)this.squelchNumericUpDown.Value;
-			int next = Math.Max(minimum, Math.Min(maximum, current + direction * 5));
+			int next = Math.Max(minimum, Math.Min(maximum, current + direction * step));
 			bool enabled = this.useSquelchCheckBox != null && this.useSquelchCheckBox.Checked;
 			if (next != current)
 			{
@@ -5135,7 +5179,7 @@ namespace SDRSharp
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SHORTCUT SQUELCH dir=" + direction + " current=" + current + " next=" + next + " enabled=" + (enabled ? "1" : "0") + " vfo=" + this._vfo.SquelchThreshold);
+				this._accessibilityAnnouncer.Diag("SHORTCUT SQUELCH dir=" + direction + " step=" + step + " current=" + current + " next=" + next + " enabled=" + (enabled ? "1" : "0") + " vfo=" + this._vfo.SquelchThreshold);
 			}
 			this._accessibilityAnnouncer.Announce(text, true);
 		}
@@ -5698,8 +5742,38 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 带宽快捷键真正可用的区间：模式范围与当前波段的范围取交集。
+		/// 为什么不能直接读控件的 Minimum/Maximum：那只是模式级（AM 是 3 到 25 千赫），
+		/// 真正写下去时 ConstrainBandwidthForActiveBand 还会按波段再夹一次
+		/// （中波 4.5 到 9 千赫、航空通信 8 到 25 千赫）。两者不一致的后果是：
+		/// 按到波段的边界后继续按，值不再变化却也不报「已达最大」，只能听到同一个数字反复念。
+		/// 波段模式与当前解调模式不同时不套用波段范围，与 ConstrainBandwidthForActiveBand 保持一致。
+		/// </summary>
+		private void GetEffectiveBandwidthRange(out int minimum, out int maximum)
+		{
+			minimum = (int)this.filterBandwidthNumericUpDown.Minimum;
+			maximum = (int)this.filterBandwidthNumericUpDown.Maximum;
+			if (this._suppressBandConstraint || this._activeBandIndex < 0
+				|| this._activeBandIndex >= MainForm._bandPresets.Length || this._vfo == null)
+			{
+				return;
+			}
+			MainForm.BandPreset band = MainForm._bandPresets[this._activeBandIndex];
+			if (this._vfo.DetectorType != band.Mode)
+			{
+				return;
+			}
+			minimum = Math.Max(minimum, band.MinimumBandwidth);
+			maximum = Math.Min(maximum, band.MaximumBandwidth);
+			if (maximum < minimum)
+			{
+				maximum = minimum;
+			}
+		}
+
+		/// <summary>
 		/// Ctrl+Shift+Home / End：按当前带宽约 10% 调整，至少 10 赫，并保证结果可播报。
-		/// Home 增大、End 减小；最终仍受当前解调模式允许的最小值和最大值限制。
+		/// Home 增大、End 减小；区间取解调模式与当前波段范围的交集（见 GetEffectiveBandwidthRange）。
 		/// </summary>
 		private void AdjustBandwidthForKeyboard(int direction)
 		{
@@ -5709,8 +5783,9 @@ namespace SDRSharp
 				return;
 			}
 			int current = this.FilterBandwidth;
-			int minimum = (int)this.filterBandwidthNumericUpDown.Minimum;
-			int maximum = (int)this.filterBandwidthNumericUpDown.Maximum;
+			int minimum;
+			int maximum;
+			this.GetEffectiveBandwidthRange(out minimum, out maximum);
 			int delta = Math.Max(10, (int)Math.Round((double)current * 0.1 / 10.0) * 10);
 			int next = Math.Max(minimum, Math.Min(maximum, current + direction * delta));
 			if (next != current)
@@ -7012,9 +7087,9 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
-			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五。";
+			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五；要更细就用 Ctrl 加 Alt 加 F3 或 F4，每次一。";
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
-			text += "自动增益参数：Ctrl 加 Shift 加 F6 增大阈值，加 F7 减小阈值，每次五；加 F8 增大衰减时间，加 F9 减小衰减时间，每次五十毫秒；加 F11 增大斜率，加 F12 减小斜率，每次一。";
+			text += "自动增益参数：Ctrl 加 Shift 加 F6 增大阈值，加 F7 减小阈值，每次五；加 F8 增大衰减时间，加 F9 减小衰减时间，每次五十毫秒；加 F11 增大斜率，加 F12 减小斜率，每次一。要更细就按 Ctrl 加 Alt 加同一个键：阈值每次一，衰减每次十毫秒。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
