@@ -9,10 +9,12 @@ namespace SDRSharp
 	public partial class MainForm
 	{
 		/// <summary>
-		/// 每片等待的定时器节拍数。频谱 20 毫秒一帧，3 拍约 60 毫秒，
-		/// 足够让调谐后的新数据覆盖旧帧，又不至于把整轮扫描拖长。
+		/// 每片等待的定时器节拍数。频谱 20 毫秒一帧，12 拍约 240 毫秒。
+		/// 60 毫秒不够：调谐后底噪估计要滑动几帧才收敛，早了只认得出强台，
+		/// 单次扫描会漏掉一半弱台（实测中波首轮 5 个、次轮 12 个）。
+		/// 代价是调频十三片从 0.8 秒变成 3 秒出头，主动扫描可以接受。
 		/// </summary>
-		private const int ScanTicksPerTile = 3;
+		private const int ScanTicksPerTile = 12;
 
 		/// <summary>片宽占显示带宽的比例。留 15% 重叠，避免滤波器滚降的边缘把信号吃掉。</summary>
 		private const double ScanTileWidthRatio = 0.85;
@@ -297,6 +299,30 @@ namespace SDRSharp
 			}
 		}
 
+		/// <summary>
+		/// 把已找到的频率和电平拼成“频率:电平”串，供诊断日志判定重复。
+		/// 只打前 24 条，够看清有没有把同一个台拆成多条。
+		/// </summary>
+		private string DescribeScanResultList()
+		{
+			StringBuilder stringBuilder = new StringBuilder();
+			int show = this._scanFoundFrequencies.Count;
+			if (show > 24)
+			{
+				show = 24;
+			}
+			for (int i = 0; i < show; i++)
+			{
+				if (i > 0)
+				{
+					stringBuilder.Append(',');
+				}
+				stringBuilder.Append(this._scanFoundFrequencies[i]).Append(':')
+					.Append(this._scanFoundLevels[i].ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+			}
+			return stringBuilder.ToString();
+		}
+
 		private void FinishScanRound()
 		{
 			if (this._scanLoop)
@@ -312,7 +338,7 @@ namespace SDRSharp
 				}
 				if (this._accessibilityAnnouncer.DiagEnabled)
 				{
-					this._accessibilityAnnouncer.Diag("SCAN round end round=" + (this._scanRound - 1) + " found=" + found);
+					this._accessibilityAnnouncer.Diag("SCAN round end round=" + (this._scanRound - 1) + " found=" + found + " list=" + this.DescribeScanResultList());
 				}
 				// 循环时安静得让人以为程序卡了，每轮报一句进度。
 				this._accessibilityAnnouncer.Announce("第 " + (this._scanRound - 1) + " 轮，累计 " + found + " 个信号", false);
@@ -366,7 +392,7 @@ namespace SDRSharp
 			int count = this._scanFoundFrequencies.Count;
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency + " actualCenter=" + this.spectrumAnalyzer.CenterFrequency + " actualFreq=" + this.Frequency);
+				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency + " actualCenter=" + this.spectrumAnalyzer.CenterFrequency + " actualFreq=" + this.Frequency + " list=" + this.DescribeScanResultList());
 			}
 			if (!announce)
 			{
