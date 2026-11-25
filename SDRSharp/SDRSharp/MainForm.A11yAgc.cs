@@ -97,7 +97,7 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Diag("SHORTCUT AGC param=" + diagKey + " value=" + next
 					+ " dir=" + direction + " on=" + (agcOn ? "1" : "0"));
 			}
-			this._accessibilityAnnouncer.Announce(text, false);
+			this._accessibilityAnnouncer.Announce(text, true);
 		}
 	}
 }

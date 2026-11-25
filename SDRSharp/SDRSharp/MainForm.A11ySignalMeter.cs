@@ -14,11 +14,20 @@ namespace SDRSharp
 		private int _signalMeterTicks;
 		private float _signalMeterLastDb = float.NaN;
 
+		/// <summary>
+		/// 上一次的判级（底噪 / 信号 / 强信号）。留着它才能识别「进出信号」这个转折点——
+		/// 那是听众唯一真正关心的时刻，比任何音量抖动都重要。
+		/// </summary>
+		private string _signalMeterLastVerdict;
+
 		/// <summary>20 毫秒一拍，50 拍为一秒：取整秒是为了念出来的节奏稳定。</summary>
 		private const int SignalMeterIntervalTicks = 50;
 
 		/// <summary>小于这个变化不播，避免读数微抖就刷屏。</summary>
 		private const float SignalMeterChangeDb = 2f;
+
+		/// <summary>DescribeLevel 在「没有信号」时返回的那一个词，判定与 F2 同源。</summary>
+		private const string SignalMeterQuietVerdict = "底噪";
 
 		private void ToggleSignalMeterForKeyboard()
 		{
@@ -35,15 +44,27 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce(reason + "，无法监视信号强度", false);
 				return;
 			}
+			string verdict = this.DescribeLevel(level);
+			if (verdict == null)
+			{
+				this._accessibilityAnnouncer.Announce("读数无效，无法监视信号强度", false);
+				return;
+			}
 			this._signalMeterActive = true;
 			this._signalMeterTicks = 0;
 			this._signalMeterLastDb = level;
-			string text = this.BuildSignalMeterText(level);
+			this._signalMeterLastVerdict = verdict;
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SIGNAL METER on level=" + MainForm.FormatDbForDiag(level));
+				this._accessibilityAnnouncer.Diag("SIGNAL METER on level=" + MainForm.FormatDbForDiag(level) + " verdict=" + verdict);
 			}
-			this._accessibilityAnnouncer.Announce(text + "。开始监视，强度变化时自动播报", false);
+			// 开场就把「有没有台」讲清楚：停在空频率上还要听一串强度数字是最没用的信息。
+			if (verdict == MainForm.SignalMeterQuietVerdict)
+			{
+				this._accessibilityAnnouncer.Announce("当前是底噪，" + MainForm.FormatDecibels(level) + "，这一格没有信号。开始监视，出现信号时播报", false);
+				return;
+			}
+			this._accessibilityAnnouncer.Announce(this.BuildSignalMeterText(level, verdict, false) + "。开始监视，强度变化时播报", false);
 		}
 
 		/// <summary>
@@ -69,16 +90,34 @@ namespace SDRSharp
 				this.StopSignalMeter(reason + "，已停止监视信号强度");
 				return;
 			}
-			if (Math.Abs(level - this._signalMeterLastDb) < MainForm.SignalMeterChangeDb)
+			string verdict = this.DescribeLevel(level);
+			if (verdict == null)
+			{
+				this.StopSignalMeter("读数无效，已停止监视信号强度");
+				return;
+			}
+			bool quiet = (verdict == MainForm.SignalMeterQuietVerdict);
+			bool wasQuiet = (this._signalMeterLastVerdict == null || this._signalMeterLastVerdict == MainForm.SignalMeterQuietVerdict);
+			if (quiet && wasQuiet)
+			{
+				// 一直待在底噪上：18 跳到 22 再跳到 17，这种抖动没有任何信息量，
+				// 而它每秒都会发生，念出来只会盖住真正想听的东西。
+				// 只把基准值滑到当前值，免得真出现信号时拿一个几分钟前的旧值来比。
+				this._signalMeterLastDb = level;
+				return;
+			}
+			bool turned = (quiet != wasQuiet);
+			if (!turned && Math.Abs(level - this._signalMeterLastDb) < MainForm.SignalMeterChangeDb)
 			{
 				return;
 			}
 			this._signalMeterLastDb = level;
+			this._signalMeterLastVerdict = verdict;
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SIGNAL METER level=" + MainForm.FormatDbForDiag(level));
+				this._accessibilityAnnouncer.Diag("SIGNAL METER level=" + MainForm.FormatDbForDiag(level) + " verdict=" + verdict + (turned ? " turned=1" : string.Empty));
 			}
-			this._accessibilityAnnouncer.Announce(this.BuildSignalMeterText(level), false);
+			this._accessibilityAnnouncer.Announce(this.BuildSignalMeterText(level, verdict, turned), false);
 		}
 
 		private void StopSignalMeter(string text)
@@ -90,6 +129,7 @@ namespace SDRSharp
 			this._signalMeterActive = false;
 			this._signalMeterTicks = 0;
 			this._signalMeterLastDb = float.NaN;
+			this._signalMeterLastVerdict = null;
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SIGNAL METER off");
@@ -100,17 +140,31 @@ namespace SDRSharp
 			}
 		}
 
-		private string BuildSignalMeterText(float level)
+		/// <summary>
+		/// 判级词与 F2 / F6 同源（DescribeLevel），所以同一时刻从哪个入口问都是同一个说法。
+		/// 「比底噪高」只在真有信号时才念——没有信号时算出来的差值是负数，
+		/// 念「比底噪高 负1 分贝」等于说了一段自相矛盾的话。
+		/// </summary>
+		private string BuildSignalMeterText(float level, string verdict, bool turned)
 		{
-			string text = "信号强度 " + MainForm.FormatDecibels(level);
-			if (this.spectrumAnalyzer != null)
+			if (verdict == MainForm.SignalMeterQuietVerdict)
 			{
-				float noise = this.spectrumAnalyzer.GetNoiseFloorInDb();
-				if (!float.IsNaN(noise))
-				{
-					int over = (int)Math.Round((double)(level - noise));
-					text += "，比底噪高 " + over + " 分贝";
-				}
+				return (turned ? "信号消失，底噪，" : "底噪，") + MainForm.FormatDecibels(level);
+			}
+			string text = (turned ? "出现" : string.Empty) + verdict + "，" + MainForm.FormatDecibels(level);
+			if (this.spectrumAnalyzer == null)
+			{
+				return text;
+			}
+			float noise = this.spectrumAnalyzer.GetNoiseFloorInDb();
+			if (float.IsNaN(noise))
+			{
+				return text;
+			}
+			int over = (int)Math.Round((double)(level - noise));
+			if (over > 0)
+			{
+				text += "，比底噪高 " + over + " 分贝";
 			}
 			return text;
 		}
