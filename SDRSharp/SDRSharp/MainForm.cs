@@ -3388,6 +3388,7 @@ namespace SDRSharp
 			this._hookManager = new HookManager();
 			this._hookManager.RegisterStreamHook(this._iqBalancerProcessor, ProcessorType.RawIQ);
 			this._streamControl = new StreamControl(this._hookManager);
+			this.InstallWatchdog();
 			this._vfo = new Vfo(this._hookManager);
 			this._sharpControlProxy = new SharpControlProxy(this);
 			this.InitializeComponent();
@@ -7701,6 +7702,8 @@ namespace SDRSharp
 
 		private unsafe void ProcessBuffer(Complex* iqBuffer, float* audioBuffer, int length)
 		{
+			// 每次音频缓冲被取走就记一笔：音频链路还活着，是判断“信号断了”还是“声音断了”的依据。
+			System.Threading.Interlocked.Increment(ref this._watchdogAudioBuffers);
 			if (!this.UseFFTSource && this.spectrumPanel.Visible)
 			{
 				this._inputBufferLength = length;
@@ -7853,6 +7856,7 @@ namespace SDRSharp
 				this._fftResolutionLock.ReleaseReaderLock();
 				this._lastSpectrumLevelUpdate = DateTime.Now;
 			}
+			this.WatchdogTick();
 		}
 
 		private void iqTimer_Tick(object sender, EventArgs e)
@@ -10137,9 +10141,18 @@ namespace SDRSharp
 			}
 			catch
 			{
-				this.ConnectSource();
-				this.Open(true);
-				this._streamControl.Play();
+				try
+				{
+					this.ConnectSource();
+					this.Open(true);
+					this._streamControl.Play();
+				}
+				catch (Exception ex)
+				{
+					// 第二次也失败：不再往上抛。抛到 AppDomain 只会写 crash.txt 后静默退出。
+					this.ReportStartFailure(ex);
+					return;
+				}
 			}
 			this._fftStream.Open();
 			if (!this.UseFFTSource)

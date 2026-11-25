@@ -118,6 +118,7 @@
     <Compile Include="SDRSharp\MainForm.A11yFrequencyInput.cs" />
     <Compile Include="SDRSharp\MainForm.A11ySignalList.cs" />
     <Compile Include="SDRSharp\MainForm.A11yBandScan.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yWatchdog.cs" />
     <Compile Include="SDRSharp\SharpControlProxy.cs" />
   </ItemGroup>
   <ItemGroup>
