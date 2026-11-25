@@ -71,7 +71,7 @@ namespace SDRSharp
 		private readonly List<float> _scanFoundLevels = new List<float>();
 
 		/// <summary>
-		/// F9：在当前波段内逐片扫描，结果并入信号列表。Shift+F9 是循环扫描。
+		/// F9：在当前波段内逐片扫描，结果并入信号列表。Ctrl+F9 是循环扫描。
 		/// 全程硬钳制在波段内，绝不跨波段——跨边界会让 ActivateBandForCurrentFrequency
 		/// 级联改写模式、带宽和参数快照归属，循环扫描每轮都引爆一次，既慢又脏。
 		/// </summary>
