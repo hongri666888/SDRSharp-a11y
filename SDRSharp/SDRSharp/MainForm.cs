@@ -4791,9 +4791,10 @@ namespace SDRSharp
 
 			this.SetFrequency(band.MinimumFrequency, false);
 			long actualFrequency = this.Frequency;
-			// 和快捷键切模式共用同一份文本：波段，频率，模式，带宽，关键参数。
+			// 和快捷键切模式共用同一份文本：波段名，频率，模式，带宽，关键参数。
 			// 参数刚刚由 SetModeState(targetState) 整份应用过，念的就是生效的那一份。
-			string text = "波段 " + this.BuildBandModeStateText();
+			// 波段名前面不再加“波段”二字，念起来更短。
+			string text = this.BuildBandModeStateText();
 			if (actualFrequency != band.MinimumFrequency)
 			{
 				text += "，已按设备范围调整";
@@ -6496,7 +6497,7 @@ namespace SDRSharp
 			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequencyFine(this.vfoFrequencyEdit.Frequency));
 			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{
-				stringBuilder.Append("，波段 ").Append(MainForm._bandPresets[this._activeBandIndex].Name);
+				stringBuilder.Append('，').Append(MainForm._bandPresets[this._activeBandIndex].Name);
 			}
 			string demodulator = this.DescribeDemodulator();
 			if (demodulator != null)
@@ -6945,7 +6946,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
-			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报当前波段的频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
+			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
 			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。";
 			this._accessibilityAnnouncer.Announce(text, false);
 		}

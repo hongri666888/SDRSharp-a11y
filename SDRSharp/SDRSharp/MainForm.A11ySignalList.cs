@@ -112,7 +112,7 @@ namespace SDRSharp
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SIGNAL LIST refresh count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " bins=" + this._signalListBinCount + " center=" + this._signalListCenterFrequency + " merge=" + this.ResolveSignalMergeWidth());
+				this._accessibilityAnnouncer.Diag("SIGNAL LIST refresh count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " bins=" + this._signalListBinCount + " center=" + this._signalListCenterFrequency + " merge=" + this.ResolveSignalMergeWidth() + " band=" + this._activeBandIndex);
 			}
 			return true;
 		}
@@ -161,6 +161,24 @@ namespace SDRSharp
 			int[] raw = this.spectrumAnalyzer.GetSignalsAboveNoise(MainForm.WeakSignalDb, MainForm.SignalListMaxCount * MainForm.SignalListRawPeakFactor);
 			List<long> collectedFrequencies = new List<long>();
 			List<float> collectedLevels = new List<float>();
+			// 只在“当前收听频率确实落在某个波段内”时把结果钳到该波段。
+			// 中波下限以下那段属于长波，国内基本收不到，留着只会让列表冒出
+			// “331 千赫”这种和“中波广播”自相矛盾的条目。
+			// 手调到两个波段之间的空隙时不钳，照旧反映整屏频谱。
+			long bandMin = 0L;
+			long bandMax = 0L;
+			bool limitToBand = false;
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				MainForm.BandPreset preset = MainForm._bandPresets[this._activeBandIndex];
+				long current = this.Frequency;
+				if (current >= preset.MinimumFrequency && current <= preset.MaximumFrequency)
+				{
+					bandMin = preset.MinimumFrequency;
+					bandMax = preset.MaximumFrequency;
+					limitToBand = true;
+				}
+			}
 			Dictionary<string, int> seen = new Dictionary<string, int>();
 			for (int i = 0; i < raw.Length; i++)
 			{
@@ -170,6 +188,10 @@ namespace SDRSharp
 				}
 				long frequency = this.spectrumAnalyzer.GetFrequencyAtBin(raw[i]);
 				if (frequency <= 0L)
+				{
+					continue;
+				}
+				if (limitToBand && (frequency < bandMin || frequency > bandMax))
 				{
 					continue;
 				}
