@@ -17,6 +17,20 @@ namespace SDRSharp
 		/// <summary>原始峰要多取一些再合并：合并会大幅减少条数，按上限取会漏掉真正的台。</summary>
 		private const int SignalListRawPeakFactor = 4;
 
+		/// <summary>
+		/// 剔除只占一个点位的孤立尖峰。真电台在本机频谱上至少横跨三个点位
+		/// （中波九千赫约四点七个点位），而开关电源谐波、单点噪声毛刺只占一个。
+		/// 判据是左右两侧都比峰低至少 SpikeDropDb 分贝；任一侧有肩部就保留，
+		/// 宁可多留一条可疑项，也不误删一个弱台。
+		/// </summary>
+		private static readonly bool RejectIsolatedSpike = Utils.GetBooleanSetting("A11y.RejectIsolatedSpike", true);
+
+		/// <summary>孤立尖峰的陡度门限（分贝）。默认 6，只在 RejectIsolatedSpike 开启时生效。</summary>
+		private static readonly int SpikeDropDb = Utils.GetIntSetting("A11y.SpikeDropDb", 6);
+
+		private int _signalRejectedCount;
+		private string _signalRejectedSample = string.Empty;
+
 		private bool _signalListActive;
 		private int _signalListCursor;
 
@@ -112,7 +126,7 @@ namespace SDRSharp
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SIGNAL LIST refresh count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " bins=" + this._signalListBinCount + " center=" + this._signalListCenterFrequency + " merge=" + this.ResolveSignalMergeWidth() + " band=" + this._activeBandIndex);
+				this._accessibilityAnnouncer.Diag("SIGNAL LIST refresh count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " bins=" + this._signalListBinCount + " center=" + this._signalListCenterFrequency + " merge=" + this.ResolveSignalMergeWidth() + " band=" + this._activeBandIndex + " rejected=" + this._signalRejectedCount + " rej=" + this._signalRejectedSample);
 			}
 			return true;
 		}
@@ -180,6 +194,8 @@ namespace SDRSharp
 				}
 			}
 			Dictionary<string, int> seen = new Dictionary<string, int>();
+			int rejectedSpikes = 0;
+			StringBuilder rejectedSample = new StringBuilder();
 			for (int i = 0; i < raw.Length; i++)
 			{
 				if (collectedFrequencies.Count >= MainForm.SignalListMaxCount)
@@ -196,6 +212,26 @@ namespace SDRSharp
 					continue;
 				}
 				float level = this.spectrumAnalyzer.GetLevelInDb(raw[i]);
+				// 峰宽判据：左右两个相邻点位都比峰低 SpikeDropDb 以上，说明这是单点位尖峰。
+				// 只删“两侧同时陡降”的，任一侧有肩部一律保留——真台的裙边不会两侧对称塌陷。
+				if (MainForm.RejectIsolatedSpike)
+				{
+					float leftLevel = this.spectrumAnalyzer.GetLevelInDb(raw[i] - 1);
+					float rightLevel = this.spectrumAnalyzer.GetLevelInDb(raw[i] + 1);
+					if (!float.IsNaN(level) && !float.IsNaN(leftLevel) && !float.IsNaN(rightLevel) && level - leftLevel >= (float)MainForm.SpikeDropDb && level - rightLevel >= (float)MainForm.SpikeDropDb)
+					{
+						rejectedSpikes++;
+						if (rejectedSpikes <= 10)
+						{
+							if (rejectedSample.Length > 0)
+							{
+								rejectedSample.Append(',');
+							}
+							rejectedSample.Append(frequency).Append(':').Append(level.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+						}
+						continue;
+					}
+				}
 				// 以“念出来是什么”为去重判据：两条频率若格式化后一字不差，
 				// 盲人听到的就是同一条。合并后保留更响的那一条。
 				string key = this._accessibilityAnnouncer.FormatFrequencyAt(frequency, this.ResolveSignalMergeWidth());
@@ -215,6 +251,8 @@ namespace SDRSharp
 			}
 			frequencies = collectedFrequencies.ToArray();
 			levels = collectedLevels.ToArray();
+			this._signalRejectedCount = rejectedSpikes;
+			this._signalRejectedSample = rejectedSample.ToString();
 			return true;
 		}
 

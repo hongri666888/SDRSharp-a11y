@@ -418,9 +418,9 @@ namespace SDRSharp
 		{
 			StringBuilder stringBuilder = new StringBuilder();
 			int show = this._scanFoundFrequencies.Count;
-			if (show > 24)
+			if (show > 50)
 			{
-				show = 24;
+				show = 50;
 			}
 			for (int i = 0; i < show; i++)
 			{
@@ -451,7 +451,7 @@ namespace SDRSharp
 				}
 				if (this._accessibilityAnnouncer.DiagEnabled)
 				{
-					this._accessibilityAnnouncer.Diag("SCAN round end round=" + (this._scanRound - 1) + " found=" + found + " list=" + this.DescribeScanResultList());
+					this._accessibilityAnnouncer.Diag("SCAN round end round=" + (this._scanRound - 1) + " found=" + found + " rejected=" + this._signalRejectedCount + " rej=" + this._signalRejectedSample + " list=" + this.DescribeScanResultList());
 				}
 				// 循环时安静得让人以为程序卡了，每轮报一句进度。
 				this._accessibilityAnnouncer.Announce("第 " + (this._scanRound - 1) + " 轮，累计 " + found + " 个信号", false);
@@ -509,7 +509,7 @@ namespace SDRSharp
 			int count = this._scanFoundFrequencies.Count;
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency + " actualCenter=" + this.spectrumAnalyzer.CenterFrequency + " actualFreq=" + this.Frequency + " noise=" + this.spectrumAnalyzer.GetNoiseFloorInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ceil=" + this.DescribeScanCeiling().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " list=" + this.DescribeScanResultList());
+				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency + " actualCenter=" + this.spectrumAnalyzer.CenterFrequency + " actualFreq=" + this.Frequency + " noise=" + this.spectrumAnalyzer.GetNoiseFloorInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ceil=" + this.DescribeScanCeiling().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " rejected=" + this._signalRejectedCount + " list=" + this.DescribeScanResultList());
 			}
 			if (!announce)
 			{
