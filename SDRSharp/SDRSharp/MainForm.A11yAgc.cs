@@ -18,6 +18,16 @@ namespace SDRSharp
 		private const int AgcDecayStepMs = 50;
 		private const int AgcSlopeStep = 1;
 
+		/// <summary>
+		/// 撞墙播报的最小间隔。按住键时 Windows 以 30 毫秒一次重复触发，
+		/// 防抖窗口（默认 250 毫秒）只能把它压到每秒 4 条「已达最大」，
+		/// 对这个场景仍然吵。同参数同方向 800 毫秒内重复撞墙直接静默，
+		/// 松手后再按（间隔通常超过 800 毫秒）照样出声。
+		/// </summary>
+		private const int AgcWallRepeatMs = 800;
+		private string _agcWallKey;
+		private DateTime _agcWallAt;
+
 		private void AdjustAgcThresholdForKeyboard(int direction)
 		{
 			this.AdjustAgcParameterForKeyboard(this.agcThresholdNumericUpDown, direction,
@@ -72,7 +82,8 @@ namespace SDRSharp
 			string text = decibels
 				? (label + " " + MainForm.FormatDecibels(next))
 				: (label + " " + next.ToString() + unit);
-			if (next == current)
+			bool atWall = (next == current);
+			if (atWall)
 			{
 				if (next >= maximum)
 				{
@@ -96,6 +107,22 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT AGC param=" + diagKey + " value=" + next
 					+ " dir=" + direction + " on=" + (agcOn ? "1" : "0"));
+			}
+			if (atWall)
+			{
+				string wallKey = diagKey + ":" + direction;
+				bool repeated = (this._agcWallKey == wallKey)
+					&& ((DateTime.Now - this._agcWallAt).TotalMilliseconds < (double)MainForm.AgcWallRepeatMs);
+				this._agcWallKey = wallKey;
+				this._agcWallAt = DateTime.Now;
+				if (repeated)
+				{
+					return;
+				}
+			}
+			else
+			{
+				this._agcWallKey = null;
 			}
 			this._accessibilityAnnouncer.Announce(text, true);
 		}
