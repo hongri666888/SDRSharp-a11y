@@ -25,6 +25,17 @@ namespace SDRSharp
 		private double _watchdogSampleRate;
 
 		/// <summary>
+		/// 计数走这个方法，不从嵌套类里对字段取 ref：
+		/// MainForm 的继承链上有 MarshalByRefObject（Control 的祖先），
+		/// 外部对实例字段取 ref 会报 CS0197。单域进程本无实际风险，
+		/// 但没必要在构建日志里留这条噪音。
+		/// </summary>
+		private void NoteIqBlock()
+		{
+			Interlocked.Increment(ref this._watchdogIqBlocks);
+		}
+
+		/// <summary>
 		/// 只做一次自增的裸钩子，挂在 RawIQ 上：每来一块 IQ 就自增一次。
 		/// 不参与运算、不分配内存、不加锁，热路径代价可以忽略。
 		/// </summary>
@@ -51,7 +62,7 @@ namespace SDRSharp
 
 			public unsafe void Process(Complex* buffer, int length)
 			{
-				Interlocked.Increment(ref this._owner._watchdogIqBlocks);
+				this._owner.NoteIqBlock();
 			}
 		}
 
