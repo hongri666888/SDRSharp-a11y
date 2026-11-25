@@ -3432,9 +3432,12 @@ namespace SDRSharp
 			this.ApplyAudioGainForCurrentDetector();
 		}
 
+		/// <summary>coarse 档使用的粗粒度：念到 0.1 兆赫，与旧版行为一致。</summary>
+		private const long CoarseSpeechResolutionHz = 100000L;
+
 		/// <summary>
-		/// 频率播报精度：固定念到小数点后一位，也就是 0.1 兆赫。
-		/// 用户明确要求不再跟随调谐步进——10 千赫步进下会念成 99点44、99点43，数字太长。
+		/// 频率播报精度：auto 档按频率量级自适应（中波念到百赫，调频念到一万赫），
+		/// coarse 档回到旧的 0.1 兆赫，fine 档由 F2 与直达确认单独使用。
 		/// 只影响播报；VFO 实际频率、步进、对齐网格都不变。
 		/// </summary>
 		private void ApplySpeechFrequencyResolution()
@@ -3443,7 +3446,9 @@ namespace SDRSharp
 			{
 				return;
 			}
-			this._accessibilityAnnouncer.FrequencyResolutionHz = 100000L;
+			// 精度模式由播报器按 A11y.FrequencyPrecision 自己决定（auto 按量级自适应）。
+			// 这里只交粗粒度兜底值：coarse 档仍按 0.1 兆赫念，行为与旧版一字不差。
+			this._accessibilityAnnouncer.FrequencyResolutionHz = MainForm.CoarseSpeechResolutionHz;
 		}
 
 		/// <summary>
@@ -4877,7 +4882,7 @@ namespace SDRSharp
 			string text;
 			if (current == previous)
 			{
-				text = "频率未变化，当前 " + this._accessibilityAnnouncer.FormatFrequency(current);
+				text = "频率未变化，当前 " + this._accessibilityAnnouncer.FormatFrequencyFine(current);
 			}
 			else if (target != requestedTarget)
 			{
@@ -4887,7 +4892,7 @@ namespace SDRSharp
 			{
 				long difference = current - previous;
 				string directionText = difference > 0L ? "已调高 " : "已调低 ";
-				text = directionText + MainForm.FormatFrequencyStep((int)Math.Abs(difference)) + "，当前 " + this._accessibilityAnnouncer.FormatFrequency(current) + this.DescribeSamplingSwitchHint();
+				text = directionText + MainForm.FormatFrequencyStep((int)Math.Abs(difference)) + "，当前 " + this._accessibilityAnnouncer.FormatFrequencyFine(current) + this.DescribeSamplingSwitchHint();
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
@@ -4935,7 +4940,7 @@ namespace SDRSharp
 			long frequencyAfterStep = this.Frequency;
 			if (frequencyAfterStep != frequencyBeforeStep)
 			{
-				text += "，频率已对齐到 " + this._accessibilityAnnouncer.FormatFrequency(frequencyAfterStep);
+				text += "，频率已对齐到 " + this._accessibilityAnnouncer.FormatFrequencyFine(frequencyAfterStep);
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
@@ -6488,7 +6493,7 @@ namespace SDRSharp
 			// 再按同一份数据念；否则听到的和下次进这个波段恢复的会是两套值。
 			this.SaveCurrentBandState();
 			StringBuilder stringBuilder = new StringBuilder();
-			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequency(this.vfoFrequencyEdit.Frequency));
+			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequencyFine(this.vfoFrequencyEdit.Frequency));
 			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{
 				stringBuilder.Append("，波段 ").Append(MainForm._bandPresets[this._activeBandIndex].Name);

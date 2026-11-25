@@ -137,7 +137,7 @@ namespace SDRSharp
 				}
 			}
 			StringBuilder stringBuilder = new StringBuilder();
-			stringBuilder.Append("已调到 ").Append(this._accessibilityAnnouncer.FormatFrequency(actual));
+			stringBuilder.Append("已调到 ").Append(this._accessibilityAnnouncer.FormatFrequencyFine(actual));
 			if (bandChanged && this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{
 				stringBuilder.Append("，已进入 ").Append(MainForm._bandPresets[this._activeBandIndex].Name);

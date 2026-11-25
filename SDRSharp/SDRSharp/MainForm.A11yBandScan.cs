@@ -23,6 +23,12 @@ namespace SDRSharp
 		/// <summary>循环扫描每轮之间的停顿（毫秒），刚好够念一句轮次播报。</summary>
 		private const int ScanLoopPauseMs = 2000;
 
+		/// <summary>
+		/// 扫描结果去重半径（赫兹）。同一信号落在相邻两片边缘时会重复，
+		/// 用一个足够粗的固定值合并掉；不跟播报精度走，免得精度一细结果就翻倍。
+		/// </summary>
+		private const long ScanMergeWidthHz = 100000L;
+
 		private bool _scanActive;
 		private bool _scanLoop;
 		private System.Windows.Forms.Timer _scanTimer;
@@ -276,7 +282,7 @@ namespace SDRSharp
 					{
 						gap = -gap;
 					}
-					if (gap <= this._accessibilityAnnouncer.FrequencyResolutionHz)
+					if (gap <= MainForm.ScanMergeWidthHz)
 					{
 						existing = j;
 						break;
@@ -365,7 +371,7 @@ namespace SDRSharp
 			int count = this._scanFoundFrequencies.Count;
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency);
+				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency + " actualCenter=" + this.spectrumAnalyzer.CenterFrequency + " actualFreq=" + this.Frequency);
 			}
 			if (!announce)
 			{

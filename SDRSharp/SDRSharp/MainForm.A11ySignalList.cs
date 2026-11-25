@@ -121,6 +121,22 @@ namespace SDRSharp
 		/// 合并后的信号清单。三处播报共用这一份口径——启动、频谱区入口、信号列表。
 		/// 各算各的会念出「启动说有 12 个、按 F8 只有 4 个」这种自相矛盾。
 		/// </summary>
+		/// <summary>
+		/// 列表去重粒度：取半个显示带宽。
+		/// 调频台占 200 千赫，同一个台在频谱上会散成好几个峰，半个带宽刚好把散开的峰收拢；
+		/// 中波带宽 8.8 千赫，格子 4.4 千赫，小于九千赫的台距，相邻台不会被吞。
+		/// 去重宽度与播报精度无关，改精度不会让列表条目数抖动。
+		/// </summary>
+		private long ResolveSignalMergeWidth()
+		{
+			long num = (long)((double)this.spectrumAnalyzer.DisplayedBandwidth / 2.0);
+			if (num < 1000L)
+			{
+				num = 1000L;
+			}
+			return num;
+		}
+
 		private bool CollectSignalsAboveNoise(out long[] frequencies, out float[] levels)
 		{
 			frequencies = new long[0];
@@ -149,7 +165,7 @@ namespace SDRSharp
 				float level = this.spectrumAnalyzer.GetLevelInDb(raw[i]);
 				// 以“念出来是什么”为去重判据：两条频率若格式化后一字不差，
 				// 盲人听到的就是同一条。合并后保留更响的那一条。
-				string key = this._accessibilityAnnouncer.FormatFrequency(frequency);
+				string key = this._accessibilityAnnouncer.FormatFrequencyAt(frequency, this.ResolveSignalMergeWidth());
 				int existing;
 				if (seen.TryGetValue(key, out existing))
 				{

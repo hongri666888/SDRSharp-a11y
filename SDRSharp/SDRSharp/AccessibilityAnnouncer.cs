@@ -49,7 +49,12 @@ namespace SDRSharp
 		private readonly string _firstFocusHint;
 		private readonly int _positionDelayMs;
 		// 播报频率的取整粒度（赫兹）。默认 1000（念到千赫），宿主按当前调谐步进调粗到 10 万赫兹。
+		// 只有 coarse 档会采用它；auto 档按频率量级另算。
 		private long _frequencyResolutionHz = 1000L;
+		// 播报精度模式（A11y.FrequencyPrecision）：auto 按量级自适应；fine 念到十赫；coarse 保持 0.1 兆赫。
+		private readonly string _precisionMode;
+		// fine 档在 30 兆赫以下使用的粒度（A11y.FineResolutionHz，默认 10 赫）。
+		private readonly long _fineResolutionHz;
 		// 诊断日志（A11y.DiagLog，默认关闭）：记录实际送出的文本、Speak 返回码与朗读状态时间轴。
 		// 只写文件，不改变任何播报行为；发布前应保持关闭。
 		private readonly bool _diagEnabled;
@@ -111,6 +116,8 @@ namespace SDRSharp
 			this._focusReadDescription = ReadBool("A11y.FocusReadDescription", false);
 			this._firstFocusHint = ReadString("A11y.FirstFocusHint", "可编辑，上下光标调值，左右光标切位");
 			this._positionDelayMs = ReadInt("A11y.PositionDelayMs", 0, 0, 5000);
+			this._precisionMode = AccessibilityAnnouncer.ReadPrecisionMode();
+			this._fineResolutionHz = AccessibilityAnnouncer.ReadInt("A11y.FineResolutionHz", 10, 1, 10000);
 			this._diagEnabled = ReadBool("A11y.DiagLog", false);
 			this._diagPath = ReadString("A11y.DiagLogPath", "D:\\SDRSharp\\TestLogs\\a11y_diag.log");
 			if (this._diagEnabled)
@@ -210,9 +217,33 @@ namespace SDRSharp
 
 		public string FormatFrequency(long frequency)
 		{
+			return this.FormatFrequencyWith(frequency, null, 0L);
+		}
+
+		/// <summary>
+		/// F2 与直达确认专用：不看频率量级，一律按精细档念。
+		/// 盲人调台时要知道"到底偏了多少"，粗粒度会把这个信息抹掉。
+		/// </summary>
+		public string FormatFrequencyFine(long frequency)
+		{
+			return this.FormatFrequencyWith(frequency, "fine", 0L);
+		}
+
+		/// <summary>
+		/// 列表与去重专用：按调用方指定的固定粒度念。
+		/// 去重宽度是机器判据，不能跟着播报精度漂移，否则列表条目数会随精度设置抖动。
+		/// </summary>
+		public string FormatFrequencyAt(long frequency, long resolutionHz)
+		{
+			return this.FormatFrequencyWith(frequency, null, resolutionHz);
+		}
+
+		private string FormatFrequencyWith(long frequency, string modeOverride, long fixedResolutionHz)
+		{
 			bool flag = frequency < 0L;
 			long num = flag ? (-frequency) : frequency;
-			num = AccessibilityAnnouncer.RoundFrequency(num, this._frequencyResolutionHz);
+			long num2 = (fixedResolutionHz > 0L) ? fixedResolutionHz : this.ResolveFrequencyResolution(num, modeOverride);
+			num = AccessibilityAnnouncer.RoundFrequency(num, num2);
 			string text;
 			if (this._format == "B")
 			{
@@ -231,6 +262,48 @@ namespace SDRSharp
 				return "负" + text;
 			}
 			return text;
+		}
+
+		/// <summary>
+		/// 播报取整粒度按频率量级自适应，让任何波段念出来都是四五位有效数字：
+		/// 中波不会糊成 100 千赫一格，调频也不会念出无意义尾数。
+		/// coarse 档回到旧行为（0.1 兆赫），留一条不改代码就能退回去的路。
+		/// </summary>
+		private long ResolveFrequencyResolution(long frequency, string modeOverride)
+		{
+			string text = (modeOverride != null) ? modeOverride : this._precisionMode;
+			if (text == "coarse")
+			{
+				return this._frequencyResolutionHz;
+			}
+			if (text == "fine")
+			{
+				return (frequency < 30000000L) ? this._fineResolutionHz : 100L;
+			}
+			if (frequency < 1000000L)
+			{
+				return 100L;
+			}
+			if (frequency < 30000000L)
+			{
+				return 1000L;
+			}
+			if (frequency < 300000000L)
+			{
+				return 10000L;
+			}
+			return 25000L;
+		}
+
+		private static string ReadPrecisionMode()
+		{
+			string text = AccessibilityAnnouncer.ReadString("A11y.FrequencyPrecision", "auto");
+			text = text.Trim().ToLowerInvariant();
+			if (text == "fine" || text == "coarse")
+			{
+				return text;
+			}
+			return "auto";
 		}
 
 		public void Announce(string text, bool debounce)
