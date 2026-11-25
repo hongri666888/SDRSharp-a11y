@@ -10222,6 +10222,10 @@ namespace SDRSharp
 			this.inputDeviceComboBox.Enabled = false;
 			this.outputDeviceComboBox.Enabled = false;
 			this.latencyNumericUpDown.Enabled = false;
+			// 启动成功后按当前所在波段恢复音量。
+			// 退出时 audioGain 存的是退出那个波段的值，
+			// 与启动后所在波段不一定相同。
+			this.RestoreBandVolumeForActiveBand();
 			this.NotifyPropertyChanged("StartRadio");
 		}
 
