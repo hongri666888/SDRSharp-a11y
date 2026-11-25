@@ -150,13 +150,34 @@ namespace SDRSharp
 			switch (state)
 			{
 				case 1:
-					this._accessibilityAnnouncer.Announce("接收已停滞，信号和音频都没有数据，请按开始重新启动", false);
+					if (this.DeviceChangeHappenedAgo(MainForm.DeviceChangeWindowMs))
+					{
+						this._accessibilityAnnouncer.Announce("接收已停止，刚检测到设备变动，可能是接收设备被拔出，请检查 USB 连接后按开始重新启动", false);
+					}
+					else
+					{
+						this._accessibilityAnnouncer.Announce("接收已停滞，信号和音频都没有数据，请按开始重新启动", false);
+					}
 					break;
 				case 2:
-					this._accessibilityAnnouncer.Announce("信号中断，请检查设备连接", false);
+					if (this.DeviceChangeHappenedAgo(MainForm.DeviceChangeWindowMs))
+					{
+						this._accessibilityAnnouncer.Announce("信号中断，刚检测到设备变动，可能是接收设备被拔出，请检查 USB 连接", false);
+					}
+					else
+					{
+						this._accessibilityAnnouncer.Announce("信号中断，请检查设备连接", false);
+					}
 					break;
 				case 3:
-					this._accessibilityAnnouncer.Announce("音频输出中断，请检查输出设备", false);
+					if (this.DeviceChangeHappenedAgo(MainForm.DeviceChangeWindowMs))
+					{
+						this._accessibilityAnnouncer.Announce("音频输出中断，刚检测到设备变动，可能是输出设备被拔出，请检查输出设备", false);
+					}
+					else
+					{
+						this._accessibilityAnnouncer.Announce("音频输出中断，请检查输出设备", false);
+					}
 					break;
 				default:
 					this._accessibilityAnnouncer.Announce("接收已恢复", false);

@@ -3389,6 +3389,7 @@ namespace SDRSharp
 			this._hookManager.RegisterStreamHook(this._iqBalancerProcessor, ProcessorType.RawIQ);
 			this._streamControl = new StreamControl(this._hookManager);
 			this.InstallWatchdog();
+			this.InstallDeviceWatcher();
 			this._vfo = new Vfo(this._hookManager);
 			this._sharpControlProxy = new SharpControlProxy(this);
 			this.InitializeComponent();
@@ -7392,6 +7393,16 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 设备热插拔只在这里接一下：判定与枚举全在 MainForm.A11yDevices.cs，
+		/// 这个重写只把 WM_DEVICECHANGE 转过去，其他消息一律照原样交给基类。
+		/// </summary>
+		protected override void WndProc(ref Message m)
+		{
+			base.WndProc(ref m);
+			this.HandleDeviceChangeMessage(ref m);
+		}
+
+		/// <summary>
 		/// 启动时只朗读窗口标题：把初始焦点停到静音的图形区，而不是停在窗体本身。
 		/// 为什么不停窗体：焦点落在窗体上时读屏会再念一遍"窗口标题 + 客户端"，
 		/// 实测就是标题被念两遍的那第二遍。
@@ -7856,6 +7867,7 @@ namespace SDRSharp
 				this._fftResolutionLock.ReleaseReaderLock();
 				this._lastSpectrumLevelUpdate = DateTime.Now;
 			}
+			this.DevicesTick();
 			this.WatchdogTick();
 		}
 
