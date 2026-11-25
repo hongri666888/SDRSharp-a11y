@@ -5517,8 +5517,9 @@ namespace SDRSharp
 		/// Ctrl+Shift+, / Ctrl+Shift+.：在上一个/下一个收藏之间循环跳转。
 		/// 当前频率不在列表里时，向前找第一个更大的、向后找最后一个更小的；
 		/// 到两端就绕回去，保证每次按键都有确定结果。
-		/// 跳转时先切回收藏时的解调模式，再设频率——模式会改变采样率和可用范围，
-		/// 先设频率再切模式的话，频率可能被新模式的范围重新钳一次，等于白设。
+		/// 顺序是「先落频率、再切模式、补波段归属、套快照、再落一次频率」：
+		/// 收藏可能落在别的波段，先落频率才不会被当前波段下限钳住；
+		/// 模式会改采样率和可用范围，所以末尾带抑制再落一次，保证停在收藏的位置上。
 		/// </summary>
 		private void JumpFavoriteStationForKeyboard(int direction)
 		{
@@ -5563,6 +5564,22 @@ namespace SDRSharp
 			MainForm.FavoriteStation station = this._favoriteStations[index];
 			long target = station.Frequency;
 			DetectorType modeBeforeJump = this._vfo.DetectorType;
+			int bandBeforeJump = this._activeBandIndex;
+			// 收藏可能落在别的波段。顺序必须是「先落频率、再切模式、最后补波段归属」：
+			// 先落频率，是因为 ConstrainFrequencyForActiveBand 会把跨波段的目标改写成
+			// 当前波段下限（实测 88.794 兆被改成 526.5 千赫，等于按了没反应），
+			// 所以这一段必须抑制波段约束；而先切模式也不行——模式切换会拿旧频率去识别
+			// 波段，归属会停在原处，旧波段的参数反倒被写进新波段的格子。
+			bool suppressBandConstraint = this._suppressBandConstraint;
+			this._suppressBandConstraint = true;
+			try
+			{
+				this.SetFrequency(target, false);
+			}
+			finally
+			{
+				this._suppressBandConstraint = suppressBandConstraint;
+			}
 			bool modeChanged = false;
 			if (station.HasMode && modeBeforeJump != station.Mode)
 			{
@@ -5575,8 +5592,16 @@ namespace SDRSharp
 					modeChanged = this._vfo.DetectorType != modeBeforeJump;
 				}
 			}
+			// 模式切换那条路径会用当前频率识别波段：模式变了，归属已经在里面挪好；
+			// 模式没变就没人做这件事，这里补一次。两种情况用同一个判据收口。
+			bool bandChanged = this.ActivateBandForCurrentFrequency();
+			if (!bandChanged && this._activeBandIndex != bandBeforeJump)
+			{
+				bandChanged = true;
+			}
 			// 模式切完后，界面短暂处在「这个模式上次的状态」上；紧接着用收藏里的快照覆盖，
 			// 带宽、滤波器阶数、静噪、AGC、锁载波这些都回到收藏那一刻的样子。
+			// 快照要等波段归属定下来再套，否则带宽会被旧波段的边界钳一次。
 			bool stateRestored = false;
 			if (station.HasMode && station.State != null && this._vfo.DetectorType == station.Mode)
 			{
@@ -5597,7 +5622,17 @@ namespace SDRSharp
 					}));
 				}
 			}
-			this.SetFrequency(target, false);
+			// 切模式会改采样率，个别前端会重算可用范围并重新钳一次频率；
+			// 带抑制再落一次，保证最终停在收藏的位置上。
+			this._suppressBandConstraint = true;
+			try
+			{
+				this.SetFrequency(target, false);
+			}
+			finally
+			{
+				this._suppressBandConstraint = suppressBandConstraint;
+			}
 			long actual = this.Frequency;
 			DetectorType actualMode = this._vfo.DetectorType;
 			bool frequencyChanged = actual != current;
@@ -5609,6 +5644,12 @@ namespace SDRSharp
 				{
 					text += "，静噪阈值 " + this.SquelchThreshold;
 				}
+			}
+			if (bandChanged && this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				// 跨波段跳完得报一句落在哪个波段，否则读屏用户只知道频率变了，
+				// 不知道天线/模式所处的大环境已经换了。
+				text += "，已进入 " + MainForm._bandPresets[this._activeBandIndex].Name;
 			}
 			if (modeChanged)
 			{
@@ -5624,7 +5665,7 @@ namespace SDRSharp
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("FAVORITE JUMP dir=" + direction + " from=" + current + " target=" + target + " actual=" + actual + " storedMode=" + (station.HasMode ? station.Mode.ToString() : "none") + " mode=" + actualMode + " modeChanged=" + (modeChanged ? "1" : "0") + " state=" + (stateRestored ? "restored" : "none") + " bandwidth=" + this.FilterBandwidth + " squelch=" + this.SquelchThreshold + "/" + (this.SquelchEnabled ? "1" : "0") + " index=" + (index + 1) + "/" + count);
+				this._accessibilityAnnouncer.Diag("FAVORITE JUMP dir=" + direction + " from=" + current + " target=" + target + " actual=" + actual + " storedMode=" + (station.HasMode ? station.Mode.ToString() : "none") + " mode=" + actualMode + " modeChanged=" + (modeChanged ? "1" : "0") + " state=" + (stateRestored ? "restored" : "none") + " bandwidth=" + this.FilterBandwidth + " squelch=" + this.SquelchThreshold + "/" + (this.SquelchEnabled ? "1" : "0") + " index=" + (index + 1) + "/" + count + " band=" + this._activeBandIndex + " bandChanged=" + (bandChanged ? "1" : "0"));
 			}
 			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
 		}
