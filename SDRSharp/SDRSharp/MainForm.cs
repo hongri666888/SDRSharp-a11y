@@ -4096,6 +4096,26 @@ namespace SDRSharp
 					case Keys.F5:
 						this.ToggleAgcForKeyboard();
 						return true;
+					// AGC 参数：阈值 F6/F7、衰减 F8/F9、斜率 F11/F12。
+					// 跳过 F10 是有意的：F10 是系统级“激活菜单”键，可能被 WinForms 提前吃掉。
+					case Keys.F6:
+						this.AdjustAgcThresholdForKeyboard(1);
+						return true;
+					case Keys.F7:
+						this.AdjustAgcThresholdForKeyboard(-1);
+						return true;
+					case Keys.F8:
+						this.AdjustAgcDecayForKeyboard(1);
+						return true;
+					case Keys.F9:
+						this.AdjustAgcDecayForKeyboard(-1);
+						return true;
+					case Keys.F11:
+						this.AdjustAgcSlopeForKeyboard(1);
+						return true;
+					case Keys.F12:
+						this.AdjustAgcSlopeForKeyboard(-1);
+						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
 						return true;
@@ -6990,6 +7010,7 @@ namespace SDRSharp
 			text += "F3 增大音量，F4 减小音量。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五。";
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
+			text += "自动增益参数：Ctrl 加 Shift 加 F6 增大阈值，加 F7 减小阈值，每次五；加 F8 增大衰减时间，加 F9 减小衰减时间，每次五十毫秒；加 F11 增大斜率，加 F12 减小斜率，每次一。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";

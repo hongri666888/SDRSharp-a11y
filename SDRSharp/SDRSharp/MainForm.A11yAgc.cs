@@ -1,0 +1,103 @@
+using System;
+using System.Windows.Forms;
+
+namespace SDRSharp
+{
+	public partial class MainForm
+	{
+		/// <summary>
+		/// 自动增益三参数（阈值、衰减、斜率）的键盘调节。
+		/// 之前只有 Ctrl+Shift+F5 一个开关，参数只能靠 Tab 摸到 NumericUpDown 才能改，
+		/// 对读屏用户等于不可达。三个参数决定弱信号能否听清、强信号会不会炸，
+		/// 短波衰落时衰减时间尤其影响听感。
+		/// 步进：阈值 5 分贝、衰减 50 毫秒、斜率 1。
+		/// 自动增益关闭时也允许改：这些是预设值，先调好再开是正常用法，
+		/// 首次调的时候补一句提示，免得以为没生效。
+		/// </summary>
+		private const int AgcThresholdStepDb = 5;
+		private const int AgcDecayStepMs = 50;
+		private const int AgcSlopeStep = 1;
+
+		private void AdjustAgcThresholdForKeyboard(int direction)
+		{
+			this.AdjustAgcParameterForKeyboard(this.agcThresholdNumericUpDown, direction,
+				MainForm.AgcThresholdStepDb, "自动增益阈值", "threshold", string.Empty, true);
+		}
+
+		private void AdjustAgcDecayForKeyboard(int direction)
+		{
+			this.AdjustAgcParameterForKeyboard(this.agcDecayNumericUpDown, direction,
+				MainForm.AgcDecayStepMs, "自动增益衰减", "decay", " 毫秒", false);
+		}
+
+		private void AdjustAgcSlopeForKeyboard(int direction)
+		{
+			this.AdjustAgcParameterForKeyboard(this.agcSlopeNumericUpDown, direction,
+				MainForm.AgcSlopeStep, "自动增益斜率", "slope", string.Empty, false);
+		}
+
+		/// <summary>
+		/// 三个参数共用一条通路：取控件当前值、按步进加减、贴边、写回控件（再由 ValueChanged 落到 VFO）、播报。
+		/// 走控件而不是直接写 _vfo：ValueChanged 里还有 NotifyPropertyChanged 那条链，绕过去只改了半边。
+		/// </summary>
+		private void AdjustAgcParameterForKeyboard(NumericUpDown control, int direction, int step,
+			string label, string diagKey, string unit, bool decibels)
+		{
+			if (control == null || this._vfo == null)
+			{
+				this._accessibilityAnnouncer.Announce("自动增益参数不可用", false);
+				return;
+			}
+			if (this.agcCheckBox != null && !this.agcCheckBox.Enabled)
+			{
+				this._accessibilityAnnouncer.Announce("当前模式不支持自动增益", false);
+				return;
+			}
+			int minimum = Decimal.ToInt32(control.Minimum);
+			int maximum = Decimal.ToInt32(control.Maximum);
+			int current = Decimal.ToInt32(control.Value);
+			int next = current + direction * step;
+			if (next > maximum)
+			{
+				next = maximum;
+			}
+			if (next < minimum)
+			{
+				next = minimum;
+			}
+			if (next != current)
+			{
+				control.Value = next;
+			}
+			string text = decibels
+				? (label + " " + MainForm.FormatDecibels(next))
+				: (label + " " + next.ToString() + unit);
+			if (next == current)
+			{
+				if (next >= maximum)
+				{
+					text += "，已达最大";
+				}
+				else if (next <= minimum)
+				{
+					text += "，已达最小";
+				}
+			}
+			bool agcOn = this.agcCheckBox != null && this.agcCheckBox.Checked;
+			if (!agcOn)
+			{
+				string hint = this.OnceHint("agc-parameter-when-off", "。自动增益已关闭，改好的参数开启后生效");
+				if (hint != null)
+				{
+					text += hint;
+				}
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT AGC param=" + diagKey + " value=" + next
+					+ " dir=" + direction + " on=" + (agcOn ? "1" : "0"));
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+	}
+}

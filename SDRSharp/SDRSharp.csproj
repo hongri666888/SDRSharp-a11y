@@ -121,6 +121,7 @@
     <Compile Include="SDRSharp\MainForm.A11yWatchdog.cs" />
     <Compile Include="SDRSharp\MainForm.A11yDevices.cs" />
     <Compile Include="SDRSharp\MainForm.A11yVolume.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yAgc.cs" />
     <Compile Include="SDRSharp\SharpControlProxy.cs" />
   </ItemGroup>
   <ItemGroup>
