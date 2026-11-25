@@ -27,7 +27,7 @@ using System.Windows.Forms;
 
 namespace SDRSharp
 {
-	public class MainForm : Form, ISharpControl, INotifyPropertyChanged
+	public partial class MainForm : Form, ISharpControl, INotifyPropertyChanged
 	{
 		private class IQCorrectionProcessor : IIQProcessor, IStreamProcessor, IBaseProcessor
 		{
@@ -3701,6 +3701,78 @@ namespace SDRSharp
 					this._owner.ToggleWaterfallReader();
 					return true;
 				}
+				if (key == Keys.F9 && !ctrl && !alt)
+				{
+					// 裸 F9 = 扫一遍；Shift+F9 = 循环扫描。不用“扫描中按 C 切换”，
+					// 少一个要记的状态内按键，对盲人更省心。
+					this._owner.ToggleBandScan(shift);
+					return true;
+				}
+				if (this._owner._scanActive && key == Keys.Escape)
+				{
+					this._owner.StopBandScan(true, true);
+					return true;
+				}
+				if (key == Keys.F8 && !ctrl && !shift && !alt)
+				{
+					this._owner.ToggleSignalList();
+					return true;
+				}
+				if (this._owner._signalListActive)
+				{
+					bool signalListHandled = true;
+					switch (key)
+					{
+						case Keys.Up:
+							this._owner.MoveSignalListCursor(-1);
+							break;
+						case Keys.Down:
+							this._owner.MoveSignalListCursor(1);
+							break;
+						case Keys.Home:
+							this._owner.JumpSignalListEdge(false);
+							break;
+						case Keys.End:
+							this._owner.JumpSignalListEdge(true);
+							break;
+						case Keys.Space:
+						case Keys.Enter:
+							this._owner.TuneToSignalListCursor();
+							break;
+						case Keys.R:
+							if (ctrl || shift || alt)
+							{
+								signalListHandled = false;
+							}
+							else
+							{
+								this._owner.RefreshSignalListByKey();
+							}
+							break;
+						case Keys.P:
+							if (ctrl && !shift && !alt)
+							{
+								this._owner.AnnounceSignalListCursor(0);
+							}
+							else
+							{
+								signalListHandled = false;
+							}
+							break;
+						case Keys.Escape:
+							this._owner.ExitSignalList();
+							break;
+						case Keys.Tab:
+							// 用户要切走，顺手退出，但不吞掉 Tab。
+							this._owner.ExitSignalList(false);
+							signalListHandled = false;
+							break;
+						default:
+							signalListHandled = false;
+							break;
+					}
+					return signalListHandled;
+				}
 				if (this._owner._waterfallReaderActive)
 				{
 					bool waterfallHandled = true;
@@ -4040,6 +4112,10 @@ namespace SDRSharp
 						return true;
 					case Keys.R:
 						this.SwitchDemodulatorByKeyboard(this.rawRadioButton);
+						return true;
+					// 频率直达输入：直接敲目标频率，不再一步步按步进跳。
+					case Keys.G:
+						this.ShowFrequencyInputDialog();
 						return true;
 					case Keys.J:
 						this.JumpBandPreset(-1);
@@ -5723,6 +5799,10 @@ namespace SDRSharp
 			{
 				this.ExitWaterfallReader(false);
 			}
+			if (this._signalListActive)
+			{
+				this.ExitSignalList(false);
+			}
 			this._spectrumReaderActive = true;
 			long center = this.spectrumAnalyzer.DisplayCenterFrequency;
 			if (center <= 0L)
@@ -5730,7 +5810,7 @@ namespace SDRSharp
 				center = this.vfoFrequencyEdit.Frequency;
 			}
 			this._spectrumCursorFrequency = this.ClampSpectrumFrequency(center);
-			int signalCount = this.spectrumAnalyzer.GetSignalsAboveNoise(MainForm.WeakSignalDb, 0).Length;
+			int signalCount = this.CountMergedSignalsAboveNoise();
 			// 中心频率只念到千赫（兆赫的 3 位小数）：频谱一格就有几十千赫，末几位小数没有信息量。
 			// 只影响这一句播报，_spectrumCursorFrequency 与空格调谐仍用未取整的原值。
 			long centerForSpeech = (this._spectrumCursorFrequency + 500L) / 1000L * 1000L;
@@ -5774,6 +5854,10 @@ namespace SDRSharp
 			if (this._spectrumReaderActive)
 			{
 				this.ExitSpectrumReader(false);
+			}
+			if (this._signalListActive)
+			{
+				this.ExitSignalList(false);
 			}
 			this._waterfallSnapshot = snapshot;
 			this._waterfallReaderActive = true;
@@ -6182,8 +6266,11 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("频谱数据还没准备好", false);
 				return;
 			}
-			int[] signals = this.spectrumAnalyzer.GetSignalsAboveNoise(MainForm.WeakSignalDb, 0);
-			if (signals == null || signals.Length == 0)
+			long[] mergedFrequencies;
+			float[] mergedLevels;
+			// 与 F8 信号列表共用同一份合并口径：控件自带的合并宽度只有 4 个点位，
+			// 会把一个 200 千赫宽的 WFM 台算成七八个，列出来的数字对不上。
+			if (!this.CollectSignalsAboveNoise(out mergedFrequencies, out mergedLevels) || mergedFrequencies.Length == 0)
 			{
 				// 区分"真的没电台"和"设备根本没在输出"，两种情况处理方式完全不同。
 				float span = this.spectrumAnalyzer.GetSpectrumSpanInDb();
@@ -6197,16 +6284,16 @@ namespace SDRSharp
 				}
 				return;
 			}
-			int count = signals.Length;
+			int count = mergedFrequencies.Length;
 			// 只念频率。这里列出的都已经过门限，再补"强信号 / 分贝"是重复信息，
 			// 具体强度留给左右键逐点去听，列信号只回答"有没有、在哪"。
 			string text = count > 9 ? "9 个以上信号，最强 " : (count + " 个信号，最强 ");
-			text += this._accessibilityAnnouncer.FormatFrequency(this.spectrumAnalyzer.GetFrequencyAtBin(signals[0]));
+			text += this._accessibilityAnnouncer.FormatFrequency(mergedFrequencies[0]);
 			if (count > 1)
 			{
-				text += "，其次 " + this._accessibilityAnnouncer.FormatFrequency(this.spectrumAnalyzer.GetFrequencyAtBin(signals[1]));
+				text += "，其次 " + this._accessibilityAnnouncer.FormatFrequency(mergedFrequencies[1]);
 			}
-			this._spectrumCursorFrequency = this.ClampSpectrumFrequency(this.spectrumAnalyzer.GetFrequencyAtBin(signals[0]));
+			this._spectrumCursorFrequency = this.ClampSpectrumFrequency(mergedFrequencies[0]);
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
 
@@ -6842,6 +6929,9 @@ namespace SDRSharp
 				text = "快捷键。F1 听这段帮助，F2 汇报当前设置，F6 进入或退出频谱区，F7 进入或退出瀑布区。";
 				text += "进入对应区域后可按 F1 听该区域的详细操作。";
 			}
+			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。";
+			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，Escape 退出。";
+			text += "F9 扫描当前波段内的全部频率，Shift 加 F9 是循环扫描，Escape 停止或者让位；扫描结果会进入信号列表。";
 			text += "全局频率快捷键：Ctrl 加 Shift 加上下键调谐频率，Ctrl 加 Shift 加左右键调整频率步进。";
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
@@ -7415,7 +7505,7 @@ namespace SDRSharp
 			{
 				if (this.spectrumAnalyzer != null && this.spectrumAnalyzer.SpectrumBinCount > 0)
 				{
-					int count = this.spectrumAnalyzer.GetSignalsAboveNoise(MainForm.WeakSignalDb, 0).Length;
+					int count = this.CountMergedSignalsAboveNoise();
 					text += count > 0 ? ("，范围内有 " + count + " 个信号") : "，当前范围没有明显信号";
 				}
 			}

@@ -1,0 +1,402 @@
+using SDRSharp.Radio;
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Windows.Forms;
+
+namespace SDRSharp
+{
+	public partial class MainForm
+	{
+		/// <summary>
+		/// 信号列表的容量上限。固定值，不随运行时长增长：
+		/// 一次 FFT 里真正值得听的峰远不到这个数，封顶是为了让内存占用恒定。
+		/// </summary>
+		private const int SignalListMaxCount = 50;
+
+		/// <summary>原始峰要多取一些再合并：合并会大幅减少条数，按上限取会漏掉真正的台。</summary>
+		private const int SignalListRawPeakFactor = 4;
+
+		private bool _signalListActive;
+		private int _signalListCursor;
+
+		// 下面四项全部是快照，不是实时值。
+		// 之所以坚持快照：频谱每 20 毫秒换一帧，若描述时实时取值，
+		// 同一条目会在"进列表时念 30 分贝、回头再看念 16 分贝"，盲人无法判断哪个是真的。
+		private long[] _signalListFrequencies = new long[0];
+		private float[] _signalListLevels = new float[0];
+		private float _signalListNoiseDb = float.NaN;
+		private long _signalListCenterFrequency;
+		private int _signalListBinCount;
+		/// <summary>有没有抓过至少一次。空列表本身也是一次有效快照，新鲜度看这个标志，不看条数。</summary>
+		private bool _signalListSnapshotMade;
+
+		/// <summary>信号列表的数据来源。Live 会跟着频率变化自动重扫；Scan 不会——
+		/// 扫描结果是整段波段的沉淀，不该因为调了下频率就作废。</summary>
+		private enum SignalListSource
+		{
+			Live,
+			Scan
+		}
+
+		private SignalListSource _signalListSource;
+
+		/// <summary>
+		/// F8：在当前显示带宽内列出高于底噪的信号，用上下键在信号之间跳。
+		/// 与 F6 频谱区、F7 瀑布区互斥——三个读屏区会抢同一批方向键。
+		/// </summary>
+		private void ToggleSignalList()
+		{
+			if (this._scanActive)
+			{
+				this._accessibilityAnnouncer.Announce("扫描进行中，请先按 Escape 或 F9 结束扫描", false);
+				return;
+			}
+			if (this._signalListActive)
+			{
+				this.ExitSignalList();
+				return;
+			}
+			if (this.spectrumAnalyzer == null || this.spectrumAnalyzer.SpectrumBinCount <= 0)
+			{
+				this._accessibilityAnnouncer.Announce("频谱数据还没准备好，请稍后再试", false);
+				return;
+			}
+			if (this._spectrumReaderActive)
+			{
+				this.ExitSpectrumReader(false);
+			}
+			if (this._waterfallReaderActive)
+			{
+				this.ExitWaterfallReader(false);
+			}
+			if (!this.RefreshSignalList())
+			{
+				return;
+			}
+			this._signalListSource = MainForm.SignalListSource.Live;
+			this._signalListActive = true;
+			this._signalListCursor = 0;
+			StringBuilder stringBuilder = new StringBuilder();
+			stringBuilder.Append("信号列表，共 ").Append(this._signalListFrequencies.Length).Append(" 个");
+			if (this._signalListFrequencies.Length > 0)
+			{
+				stringBuilder.Append("，最强的是 ").Append(this.DescribeSignalListEntry(0));
+			}
+			stringBuilder.Append(this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，R 刷新，F1 听快捷键，Escape 退出"));
+			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+		}
+
+		/// <summary>
+		/// 抓一次信号快照。只在按 F8 或 R 时调用，绝不挂定时器：
+		/// 频谱每 20 毫秒推一帧，列表若跟着跳动，盲人连一条都读不完。
+		/// </summary>
+		private bool RefreshSignalList()
+		{
+			if (!this.CollectSignalsAboveNoise(out this._signalListFrequencies, out this._signalListLevels))
+			{
+				this._accessibilityAnnouncer.Announce("频谱数据还没准备好，请稍后再试", false);
+				return false;
+			}
+			this._signalListNoiseDb = this.spectrumAnalyzer.GetNoiseFloorInDb();
+			this._signalListCenterFrequency = this.spectrumAnalyzer.CenterFrequency;
+			this._signalListBinCount = this.spectrumAnalyzer.SpectrumBinCount;
+			this._signalListSnapshotMade = true;
+			if (this._signalListCursor >= this._signalListFrequencies.Length)
+			{
+				this._signalListCursor = this._signalListFrequencies.Length - 1;
+			}
+			if (this._signalListCursor < 0)
+			{
+				this._signalListCursor = 0;
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SIGNAL LIST refresh count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " bins=" + this._signalListBinCount + " center=" + this._signalListCenterFrequency);
+			}
+			return true;
+		}
+
+		/// <summary>
+		/// 合并后的信号清单。三处播报共用这一份口径——启动、频谱区入口、信号列表。
+		/// 各算各的会念出「启动说有 12 个、按 F8 只有 4 个」这种自相矛盾。
+		/// </summary>
+		private bool CollectSignalsAboveNoise(out long[] frequencies, out float[] levels)
+		{
+			frequencies = new long[0];
+			levels = new float[0];
+			if (this.spectrumAnalyzer == null || this.spectrumAnalyzer.SpectrumBinCount <= 0)
+			{
+				return false;
+			}
+			// 控件自带的合并宽度是固定的 4 个点位（本机约 8 千赫），对 200 千赫宽的
+			// WFM 台远远不够，一个台会裂成七八条裙边峰。
+			int[] raw = this.spectrumAnalyzer.GetSignalsAboveNoise(MainForm.WeakSignalDb, MainForm.SignalListMaxCount * MainForm.SignalListRawPeakFactor);
+			List<long> collectedFrequencies = new List<long>();
+			List<float> collectedLevels = new List<float>();
+			Dictionary<string, int> seen = new Dictionary<string, int>();
+			for (int i = 0; i < raw.Length; i++)
+			{
+				if (collectedFrequencies.Count >= MainForm.SignalListMaxCount)
+				{
+					break;
+				}
+				long frequency = this.spectrumAnalyzer.GetFrequencyAtBin(raw[i]);
+				if (frequency <= 0L)
+				{
+					continue;
+				}
+				float level = this.spectrumAnalyzer.GetLevelInDb(raw[i]);
+				// 以“念出来是什么”为去重判据：两条频率若格式化后一字不差，
+				// 盲人听到的就是同一条。合并后保留更响的那一条。
+				string key = this._accessibilityAnnouncer.FormatFrequency(frequency);
+				int existing;
+				if (seen.TryGetValue(key, out existing))
+				{
+					if (!float.IsNaN(level) && (float.IsNaN(collectedLevels[existing]) || level > collectedLevels[existing]))
+					{
+						collectedFrequencies[existing] = frequency;
+						collectedLevels[existing] = level;
+					}
+					continue;
+				}
+				seen[key] = collectedFrequencies.Count;
+				collectedFrequencies.Add(frequency);
+				collectedLevels.Add(level);
+			}
+			frequencies = collectedFrequencies.ToArray();
+			levels = collectedLevels.ToArray();
+			return true;
+		}
+
+		/// <summary>只要合并后的数量，供启动与频谱区入口播报用，与列表口径一致。</summary>
+		private int CountMergedSignalsAboveNoise()
+		{
+			long[] frequencies;
+			float[] levels;
+			if (!this.CollectSignalsAboveNoise(out frequencies, out levels))
+			{
+				return 0;
+			}
+			return frequencies.Length;
+		}
+
+		/// <summary>
+		/// 快照与中心频率、点位数量绑定。外部改了频率或带宽之后，旧快照换算出来的
+		/// 频率全是错的，会把人调到别处去，所以必须重抓。
+		/// 返回 true 表示这次发生了重抓，调用方需要告知用户列表已变。
+		/// </summary>
+		private bool EnsureSignalListFresh()
+		{
+			if (this.spectrumAnalyzer == null)
+			{
+				return false;
+			}
+			if (this._signalListSource == MainForm.SignalListSource.Scan)
+			{
+				// 扫描结果是整段波段的沉淀，跟着调谐频率重扫会让它退化成“当前这一片”。
+				return false;
+			}
+			// 空列表也是一次有效快照：“这个范围没有信号”本身就是结论。
+			// 按条数判断会让空列表每次按键都重扫一遍，还念“频率已变化”，其实没变。
+			if (!this._signalListSnapshotMade)
+			{
+				return false;
+			}
+			if (this.spectrumAnalyzer.CenterFrequency == this._signalListCenterFrequency
+				&& this.spectrumAnalyzer.SpectrumBinCount == this._signalListBinCount)
+			{
+				return false;
+			}
+			if (!this.RefreshSignalList())
+			{
+				return false;
+			}
+			this._signalListCursor = 0;
+			return true;
+		}
+
+		/// <summary>一条信号的念法：频率，强度分级，分贝。全部取自快照。</summary>
+		private string DescribeSignalListEntry(int index)
+		{
+			if (index < 0 || index >= this._signalListFrequencies.Length)
+			{
+				return string.Empty;
+			}
+			StringBuilder stringBuilder = new StringBuilder();
+			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequency(this._signalListFrequencies[index]));
+			float level = (index < this._signalListLevels.Length) ? this._signalListLevels[index] : float.NaN;
+			if (!float.IsNaN(level))
+			{
+				string verdict = this.DescribeSignalListLevel(level, this._signalListNoiseDb);
+				if (verdict != null)
+				{
+					stringBuilder.Append('，').Append(verdict);
+				}
+				stringBuilder.Append('，').Append(MainForm.FormatDecibels(level));
+			}
+			return stringBuilder.ToString();
+		}
+
+		/// <summary>
+		/// 与 DescribeLevel 同一套分级判据，区别只在底噪也用快照值：
+		/// DescribeLevel 内部实时读底噪，会让同一条目前后念出不同分级。
+		/// </summary>
+		private string DescribeSignalListLevel(float levelDb, float noiseDb)
+		{
+			if (float.IsNaN(levelDb) || float.IsNaN(noiseDb))
+			{
+				return null;
+			}
+			float difference = levelDb - noiseDb;
+			if (difference >= MainForm.StrongSignalDb)
+			{
+				return "强信号";
+			}
+			if (difference >= MainForm.WeakSignalDb)
+			{
+				return "信号";
+			}
+			return "底噪";
+		}
+
+		private string BuildSignalListCursorText()
+		{
+			return "第 " + (this._signalListCursor + 1) + " 个，共 " + this._signalListFrequencies.Length + " 个，" + this.DescribeSignalListEntry(this._signalListCursor);
+		}
+
+		private void MoveSignalListCursor(int direction)
+		{
+			bool refreshed = this.EnsureSignalListFresh();
+			if (this._signalListFrequencies.Length == 0)
+			{
+				if (refreshed)
+				{
+					this._accessibilityAnnouncer.Announce("频率已变化，已重新扫描，当前范围内没有明显信号", false);
+				}
+				else
+				{
+					this._accessibilityAnnouncer.Announce("列表里没有信号，可以调整频率或带宽后按 R 刷新", false);
+				}
+				return;
+			}
+			if (refreshed)
+			{
+				// 重扫后序号已归零，此时再移动会跳过第 1 个，所以先停在新的第 1 个上。
+				this._accessibilityAnnouncer.Announce("频率已变化，列表已重新扫描，" + this.BuildSignalListCursorText(), false);
+				return;
+			}
+			int cursor = this._signalListCursor + direction;
+			if (cursor < 0)
+			{
+				// 到头不循环：循环会让“第 1 个”和“第 9 个”听起来一样，盲人分不清走到哪一端。
+				this._signalListCursor = 0;
+				this._accessibilityAnnouncer.Announce("已到列表开头，第 1 个，共 " + this._signalListFrequencies.Length + " 个，" + this.DescribeSignalListEntry(0), false);
+				return;
+			}
+			if (cursor >= this._signalListFrequencies.Length)
+			{
+				int last = this._signalListFrequencies.Length - 1;
+				this._signalListCursor = last;
+				this._accessibilityAnnouncer.Announce("已到列表末尾，第 " + this._signalListFrequencies.Length + " 个，共 " + this._signalListFrequencies.Length + " 个，" + this.DescribeSignalListEntry(last), false);
+				return;
+			}
+			this._signalListCursor = cursor;
+			this.AnnounceSignalListCursor(MainForm.SpectrumKeyDelayMs);
+		}
+
+		private void JumpSignalListEdge(bool toLast)
+		{
+			bool refreshed = this.EnsureSignalListFresh();
+			if (this._signalListFrequencies.Length == 0)
+			{
+				this._accessibilityAnnouncer.Announce(refreshed ? "频率已变化，已重新扫描，当前范围内没有明显信号" : "列表里没有信号", false);
+				return;
+			}
+			this._signalListCursor = toLast ? (this._signalListFrequencies.Length - 1) : 0;
+			if (refreshed)
+			{
+				// 重扫后条数可能变了（刚才 4 个、现在 6 个），不说一声等于凭空换了一份列表。
+				this._accessibilityAnnouncer.Announce("频率已变化，列表已重新扫描，" + this.BuildSignalListCursorText(), false);
+				return;
+			}
+			this.AnnounceSignalListCursor(0);
+		}
+
+		private void AnnounceSignalListCursor(int delayMs)
+		{
+			if (this._signalListFrequencies.Length == 0)
+			{
+				return;
+			}
+			string text = this.BuildSignalListCursorText();
+			if (delayMs > 0)
+			{
+				// 方向键延后送出，避开读屏软件对方向键的即时处理把语音掐断，与 F6 一致。
+				this._accessibilityAnnouncer.AnnounceDelayed(text, delayMs);
+			}
+			else
+			{
+				this._accessibilityAnnouncer.Announce(text, false);
+			}
+		}
+
+		private void TuneToSignalListCursor()
+		{
+			this.EnsureSignalListFresh();
+			if (this._signalListFrequencies.Length == 0)
+			{
+				this._accessibilityAnnouncer.Announce("列表里没有信号", false);
+				return;
+			}
+			long frequency = this._signalListFrequencies[this._signalListCursor];
+			if (frequency <= 0L)
+			{
+				this._accessibilityAnnouncer.Announce("这个点位换算不出频率，请按 R 刷新后再试", false);
+				return;
+			}
+			// 走频率直达那条已经验证过的通路：抑制波段约束、回读校验、波段与模式跟随、
+			// 播报内容与实际应用的是同一份数据。这里不再自己拼一遍。
+			long before = this.Frequency;
+			long minimum;
+			long maximum;
+			this.GetTunableFrequencyRange(out minimum, out maximum);
+			this.ApplyFrequencyInput(frequency, before, minimum, maximum);
+		}
+
+		private void RefreshSignalListByKey()
+		{
+			if (!this.RefreshSignalList())
+			{
+				return;
+			}
+			this._signalListCursor = 0;
+			if (this._signalListFrequencies.Length == 0)
+			{
+				this._accessibilityAnnouncer.Announce("已刷新，当前范围内没有明显信号", false);
+				return;
+			}
+			this._accessibilityAnnouncer.Announce("已刷新，共 " + this._signalListFrequencies.Length + " 个信号，最强的是 " + this.DescribeSignalListEntry(0), false);
+		}
+
+		private void ExitSignalList(bool announce = true)
+		{
+			if (!this._signalListActive)
+			{
+				return;
+			}
+			this._signalListActive = false;
+			// 立刻丢掉快照：留着会让人以为它还在跟着频谱走。
+			this._signalListFrequencies = new long[0];
+			this._signalListLevels = new float[0];
+			this._signalListNoiseDb = float.NaN;
+			this._signalListSnapshotMade = false;
+			this._signalListSource = MainForm.SignalListSource.Live;
+			this._signalListCursor = 0;
+			if (announce)
+			{
+				this._accessibilityAnnouncer.Announce("已退出信号列表", false);
+			}
+		}
+	}
+}

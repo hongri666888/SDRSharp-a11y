@@ -115,6 +115,9 @@
     <Compile Include="SDRSharp\ZdsrSpeech.cs" />
     <Compile Include="SDRSharp\AccessibilityAnnouncer.cs" />
     <Compile Include="SDRSharp\A11yTrackBar.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yFrequencyInput.cs" />
+    <Compile Include="SDRSharp\MainForm.A11ySignalList.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yBandScan.cs" />
     <Compile Include="SDRSharp\SharpControlProxy.cs" />
   </ItemGroup>
   <ItemGroup>
