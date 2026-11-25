@@ -16,6 +16,14 @@ namespace SDRSharp
 		/// </summary>
 		private const int ScanTicksPerTile = 12;
 
+		/// <summary>
+		/// 扫描开始前的预热拍数，约 2 秒。换频段后自动增益要好几秒才收敛，
+		/// 底噪估计没稳定时只认得出强台：实测中波冷启动只找到 5 个，
+		/// 连着扫到第四轮才稳定在 14 个，同一频率的电平从 6.7 一路爬到 8.4 分贝。
+		/// 把这段收敛期让出去，单次扫描就能给出接近完整的结果。
+		/// </summary>
+		private const int ScanWarmupTicks = 100;
+
 		/// <summary>片宽占显示带宽的比例。留 15% 重叠，避免滤波器滚降的边缘把信号吃掉。</summary>
 		private const double ScanTileWidthRatio = 0.85;
 
@@ -154,7 +162,8 @@ namespace SDRSharp
 				this._scanTimer.Interval = 20;
 				this._scanTimer.Tick += this.ScanTimerTick;
 			}
-			this._scanWaitTicks = MainForm.ScanTicksPerTile;
+			// 启动时等预热，不是等一片：让自动增益先收敛，再采第一片。
+			this._scanWaitTicks = MainForm.ScanWarmupTicks;
 			this._scanTimer.Start();
 		}
 
