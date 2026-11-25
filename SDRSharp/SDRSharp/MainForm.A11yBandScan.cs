@@ -24,6 +24,20 @@ namespace SDRSharp
 		/// </summary>
 		private const int ScanWarmupTicks = 100;
 
+		/// <summary>
+		/// 多片波段的预热拍数，约 0.5 秒。预热是为了等自动增益收敛，
+		/// 但真正需要它的是“整段只有一屏”的波段（中波就是这样，每一片都是冷启动）；
+		/// 调频十三片，第一片之后每片本身都在等，再开场等两秒纯属拖时间。
+		/// </summary>
+		private const int ScanWarmupTicksShort = 25;
+
+		/// <summary>
+		/// 单片内连采的帧数，以及每几拍采一帧。三帧、每四拍一采，
+		/// 十二拍的等待里正好落在第八拍、第四拍和最后一拍。
+		/// </summary>
+		private const int ScanSampleCount = 3;
+		private const int ScanSampleStride = 4;
+
 		/// <summary>片宽占显示带宽的比例。留 15% 重叠，避免滤波器滚降的边缘把信号吃掉。</summary>
 		private const double ScanTileWidthRatio = 0.85;
 
@@ -49,6 +63,10 @@ namespace SDRSharp
 		/// <summary>上一拍我们自己设定的 VFO 频率，用来发现用户中途插手。</summary>
 		private long _scanLastAppliedFrequency;
 		private bool _scanOriginMuted;
+		/// <summary>预热与轮间停顿期间为假。那两段时间频谱还没稳定，采进去只会污染结果。</summary>
+		private bool _scanSampling;
+		private readonly List<long[]> _scanSampleFrequencies = new List<long[]>();
+		private readonly List<float[]> _scanSampleLevels = new List<float[]>();
 		private readonly List<long> _scanFoundFrequencies = new List<long>();
 		private readonly List<float> _scanFoundLevels = new List<float>();
 
@@ -163,7 +181,9 @@ namespace SDRSharp
 				this._scanTimer.Tick += this.ScanTimerTick;
 			}
 			// 启动时等预热，不是等一片：让自动增益先收敛，再采第一片。
-			this._scanWaitTicks = MainForm.ScanWarmupTicks;
+			// 多片波段只等半秒，省下的时间够多扫两片。
+			this._scanSampling = false;
+			this._scanWaitTicks = (this._scanTileCount <= 3) ? MainForm.ScanWarmupTicks : MainForm.ScanWarmupTicksShort;
 			this._scanTimer.Start();
 		}
 
@@ -237,6 +257,19 @@ namespace SDRSharp
 			if (this._scanWaitTicks > 0)
 			{
 				this._scanWaitTicks--;
+				if (this._scanSampling)
+				{
+					if ((this._scanWaitTicks % MainForm.ScanSampleStride) == 0)
+					{
+						this.CaptureScanSample();
+					}
+				}
+				else if (this._scanWaitTicks == 0)
+				{
+					// 预热或轮间停顿到此结束：从这一拍开始按片计时，连采三帧。
+					this._scanSampling = true;
+					this._scanWaitTicks = MainForm.ScanTicksPerTile;
+				}
 				return;
 			}
 			this.CollectCurrentTile();
@@ -254,58 +287,127 @@ namespace SDRSharp
 			this._scanWaitTicks = MainForm.ScanTicksPerTile;
 		}
 
-		/// <summary>采当前片，把落在波段内的点并入结果。跨片重叠区靠频率字符串去重。</summary>
+		/// <summary>
+		/// 采当前片：先对本片的三帧做多数票，再把存活的峰并入结果。
+		/// 单帧判定的毛病是边缘弱台的读数只要漂零点几分贝就在阈值上下翻面，
+		/// 同一段频谱抽样次数越多凑出来的台越多（实测中波单次 9 个、六轮 15 个），
+		/// 而这两个数说的是同一件事。三帧里两帧都命中的才算，把这层随机性压掉。
+		/// </summary>
 		private void CollectCurrentTile()
 		{
+			int sampleCount = this._scanSampleFrequencies.Count;
+			int need = (sampleCount >= MainForm.ScanSampleCount) ? 2 : 1;
+			long mergeWidth = this.ResolveSignalMergeWidth();
+			List<long> candidateFrequencies = new List<long>();
+			List<float> candidateLevels = new List<float>();
+			List<int> candidateHits = new List<int>();
+			for (int s = 0; s < sampleCount; s++)
+			{
+				long[] sampleFrequencies = this._scanSampleFrequencies[s];
+				float[] sampleLevels = this._scanSampleLevels[s];
+				for (int i = 0; i < sampleFrequencies.Length; i++)
+				{
+					long frequency = sampleFrequencies[i];
+					float level = (i < sampleLevels.Length) ? sampleLevels[i] : float.NaN;
+					int hit = -1;
+					for (int j = 0; j < candidateFrequencies.Count; j++)
+					{
+						long gap = candidateFrequencies[j] - frequency;
+						if (gap < 0L)
+						{
+							gap = -gap;
+						}
+						if (gap <= mergeWidth)
+						{
+							hit = j;
+							break;
+						}
+					}
+					if (hit >= 0)
+					{
+						candidateHits[hit] = candidateHits[hit] + 1;
+						if (!float.IsNaN(level) && (float.IsNaN(candidateLevels[hit]) || level > candidateLevels[hit]))
+						{
+							candidateFrequencies[hit] = frequency;
+							candidateLevels[hit] = level;
+						}
+						continue;
+					}
+					candidateFrequencies.Add(frequency);
+					candidateLevels.Add(level);
+					candidateHits.Add(1);
+				}
+			}
+			for (int i = 0; i < candidateFrequencies.Count; i++)
+			{
+				if (candidateHits[i] >= need)
+				{
+					this.AddScanResult(candidateFrequencies[i], candidateLevels[i], mergeWidth);
+				}
+			}
+			this._scanSampleFrequencies.Clear();
+			this._scanSampleLevels.Clear();
+		}
+
+		/// <summary>
+		/// 把一条峰并入扫描结果：波段硬钳制、容量封顶、按去重宽度合并。
+		/// 去重半径与信号列表同口径——半个信道带宽，下限三个点位。
+		/// 同一个台在相邻两片的落点差几个点位，恰好跨过取整边界就变成两条，
+		/// 循环扫描时这类边界重复每轮都会多攒一条。
+		/// </summary>
+		private void AddScanResult(long frequency, float level, long mergeWidth)
+		{
+			// 硬钳制：越界的点直接丢，绝不交给调谐去“就近处理”。
+			if (frequency < this._scanBandMin || frequency > this._scanBandMax)
+			{
+				return;
+			}
+			if (this._scanFoundFrequencies.Count >= MainForm.ScanResultLimit)
+			{
+				return;
+			}
+			int existing = -1;
+			for (int j = 0; j < this._scanFoundFrequencies.Count; j++)
+			{
+				long gap = this._scanFoundFrequencies[j] - frequency;
+				if (gap < 0L)
+				{
+					gap = -gap;
+				}
+				if (gap <= mergeWidth)
+				{
+					existing = j;
+					break;
+				}
+			}
+			if (existing >= 0)
+			{
+				if (!float.IsNaN(level) && (float.IsNaN(this._scanFoundLevels[existing]) || level > this._scanFoundLevels[existing]))
+				{
+					this._scanFoundFrequencies[existing] = frequency;
+					this._scanFoundLevels[existing] = level;
+				}
+				return;
+			}
+			this._scanFoundFrequencies.Add(frequency);
+			this._scanFoundLevels.Add(level);
+		}
+
+		/// <summary>采一帧候选，存进本片的样本表。满三帧就不再采，避免堆上越攒越多。</summary>
+		private void CaptureScanSample()
+		{
+			if (this._scanSampleFrequencies.Count >= MainForm.ScanSampleCount)
+			{
+				return;
+			}
 			long[] frequencies;
 			float[] levels;
 			if (!this.CollectSignalsAboveNoise(out frequencies, out levels))
 			{
 				return;
 			}
-			long mergeWidth = this.ResolveSignalMergeWidth();
-			for (int i = 0; i < frequencies.Length; i++)
-			{
-				long frequency = frequencies[i];
-				// 硬钳制：越界的点直接丢，绝不交给调谐去“就近处理”。
-				if (frequency < this._scanBandMin || frequency > this._scanBandMax)
-				{
-					continue;
-				}
-				if (this._scanFoundFrequencies.Count >= MainForm.ScanResultLimit)
-				{
-					return;
-				}
-				float level = levels[i];
-				// 去重半径与信号列表同口径：半个信道带宽，下限三个点位。
-				// 同一个台在相邻两片的落点差几个点位，恰好跨过取整边界就变成两条，
-				// 循环扫描时这类边界重复每轮都会多攒一条。
-				int existing = -1;
-				for (int j = 0; j < this._scanFoundFrequencies.Count; j++)
-				{
-					long gap = this._scanFoundFrequencies[j] - frequency;
-					if (gap < 0L)
-					{
-						gap = -gap;
-					}
-					if (gap <= mergeWidth)
-					{
-						existing = j;
-						break;
-					}
-				}
-				if (existing >= 0)
-				{
-					if (!float.IsNaN(level) && (float.IsNaN(this._scanFoundLevels[existing]) || level > this._scanFoundLevels[existing]))
-					{
-						this._scanFoundFrequencies[existing] = frequency;
-						this._scanFoundLevels[existing] = level;
-					}
-					continue;
-				}
-				this._scanFoundFrequencies.Add(frequency);
-				this._scanFoundLevels.Add(level);
-			}
+			this._scanSampleFrequencies.Add(frequencies);
+			this._scanSampleLevels.Add(levels);
 		}
 
 		/// <summary>
@@ -339,6 +441,8 @@ namespace SDRSharp
 				int found = this._scanFoundFrequencies.Count;
 				this._scanRound++;
 				this._scanTileIndex = 0;
+				// 轮间停顿不采帧：这两秒频谱停在上一次的片位，采进去会污染下一片。
+				this._scanSampling = false;
 				this._scanWaitTicks = Math.Max(1, MainForm.ScanLoopPauseMs / 20);
 				if (!this.MoveScanToCurrentTile())
 				{
@@ -368,6 +472,10 @@ namespace SDRSharp
 				return;
 			}
 			this._scanActive = false;
+			this._scanSampling = false;
+			// 片内样本用完即弃，扫描结束不能留一堆数组在堆上。
+			this._scanSampleFrequencies.Clear();
+			this._scanSampleLevels.Clear();
 			if (this._scanTimer != null)
 			{
 				this._scanTimer.Stop();
@@ -401,7 +509,7 @@ namespace SDRSharp
 			int count = this._scanFoundFrequencies.Count;
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency + " actualCenter=" + this.spectrumAnalyzer.CenterFrequency + " actualFreq=" + this.Frequency + " list=" + this.DescribeScanResultList());
+				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency + " actualCenter=" + this.spectrumAnalyzer.CenterFrequency + " actualFreq=" + this.Frequency + " noise=" + this.spectrumAnalyzer.GetNoiseFloorInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ceil=" + this.DescribeScanCeiling().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " list=" + this.DescribeScanResultList());
 			}
 			if (!announce)
 			{
@@ -415,8 +523,51 @@ namespace SDRSharp
 			this.LoadScanResultsIntoSignalList();
 			StringBuilder stringBuilder = new StringBuilder();
 			stringBuilder.Append("扫描结束，共 ").Append(count).Append(" 个信号，最强的是 ").Append(this.DescribeSignalListEntry(0));
+			string saturation = this.DescribeScanSaturation();
+			if (saturation != null)
+			{
+				stringBuilder.Append("。").Append(saturation);
+			}
 			stringBuilder.Append("。上下键浏览，空格调到此处，Escape 退出");
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+		}
+
+		/// <summary>
+		/// 电平天花板。GetLevelInDb 的算法是 offset 加点位字节乘显示范围再除以 255，
+		/// 字节封顶 255，所以读数存在一个固定上限，超过它的信号全被压成同一个数。
+		/// </summary>
+		private float DescribeScanCeiling()
+		{
+			return (float)this.spectrumAnalyzer.DisplayOffset + (float)this.spectrumAnalyzer.DisplayRange;
+		}
+
+		/// <summary>
+		/// 过半条目的电平都撞在天花板上时，提醒降低射频增益。
+		/// 盲人看不见瀑布图，增益开过头只会听到一大堆“很强”的信号，
+		/// 分不清哪是真台哪是互调产物——这个判断只能由程序替他说出来。
+		/// </summary>
+		private string DescribeScanSaturation()
+		{
+			int total = this._scanFoundFrequencies.Count;
+			if (total < 3)
+			{
+				return null;
+			}
+			float ceiling = this.DescribeScanCeiling();
+			int clipped = 0;
+			for (int i = 0; i < total; i++)
+			{
+				float level = this._scanFoundLevels[i];
+				if (!float.IsNaN(level) && level >= ceiling - 0.2f)
+				{
+					clipped++;
+				}
+			}
+			if (clipped * 2 < total)
+			{
+				return null;
+			}
+			return "其中 " + clipped + " 个电平已经到顶，建议降低射频增益后重扫";
 		}
 
 		/// <summary>
@@ -428,6 +579,9 @@ namespace SDRSharp
 		private void AbortBandScanForUserAction()
 		{
 			this._scanActive = false;
+			this._scanSampling = false;
+			this._scanSampleFrequencies.Clear();
+			this._scanSampleLevels.Clear();
 			if (this._scanTimer != null)
 			{
 				this._scanTimer.Stop();
