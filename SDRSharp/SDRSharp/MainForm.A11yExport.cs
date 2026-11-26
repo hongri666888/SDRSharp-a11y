@@ -26,7 +26,7 @@ namespace SDRSharp
 			DateTime now = DateTime.Now;
 			// 程序目录，不是当前工作目录：双击 bat 启动和从快捷方式启动的工作目录不一定相同。
 			string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "信号列表");
-			string prefix = (this._signalListSource == MainForm.SignalListSource.Scan) ? "scan-" : "signals-";
+			string prefix = (this._signalListSource == MainForm.SignalListSource.Scan) ? "扫描-" : "信号-";
 			string path = Path.Combine(directory, prefix + now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt");
 			try
 			{
