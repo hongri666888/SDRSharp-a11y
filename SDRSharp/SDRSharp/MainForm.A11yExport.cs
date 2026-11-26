@@ -75,8 +75,8 @@ namespace SDRSharp
 			{
 				MainForm.BandPreset preset = MainForm._bandPresets[this._activeBandIndex];
 				builder.Append("# 波段：").Append(preset.Name).Append('，')
-					.Append(MainForm.FormatFrequencyForFile(preset.MinimumFrequency)).Append(" 到 ")
-					.Append(MainForm.FormatFrequencyForFile(preset.MaximumFrequency)).Append("\r\n");
+					.Append(MainForm.FormatFrequencySpanForFile(preset.MinimumFrequency)).Append(" 到 ")
+					.Append(MainForm.FormatFrequencySpanForFile(preset.MaximumFrequency)).Append("\r\n");
 			}
 			builder.Append("# 解调：").Append(this.DescribeDetectorType(this._vfo.DetectorType)).Append("\r\n");
 			builder.Append("# 带宽：").Append(MainForm.FormatBandwidth(this.FilterBandwidth)).Append("\r\n");
@@ -111,7 +111,9 @@ namespace SDRSharp
 
 		/// <summary>
 		/// 文件里的频率写法，与播报分开：播报念「五百二十六点五 千赫」，文件里写 526.500 千赫。
-		/// 千赫保留三位小数：单边带和等幅报的几百赫偏移就藏在小数位上，抹掉就分不开两个台。
+		/// 小数位固定，不去尾零：15.47880 和 15.37896 摆在一列里才对得齐，
+		/// 一眼能看出哪个更高；忽长忽短反而要逐位去数。
+		/// 千赫三位是 1 赫精度，兆赫五位是 10 赫精度，单边带和等幅报的几百赫偏移不会丢。
 		/// </summary>
 		private static string FormatFrequencyForFile(long hertz)
 		{
@@ -123,12 +125,28 @@ namespace SDRSharp
 			{
 				return (hertz / 1000.0).ToString("0.000", CultureInfo.InvariantCulture) + " 千赫";
 			}
-			string mega = (hertz / 1000000.0).ToString("0.000000", CultureInfo.InvariantCulture);
-			if (mega.IndexOf('.') >= 0)
+			return (hertz / 1000000.0).ToString("0.00000", CultureInfo.InvariantCulture) + " 兆赫";
+		}
+
+		/// <summary>
+		/// 波段范围用这个：表头里一行写「15.10000 兆赫 到 15.80000 兆赫」太长，
+		/// 范围本身是给人定位用的，去掉多余的零更好念；逐条的频率列仍用固定位数。
+		/// </summary>
+		private static string FormatFrequencySpanForFile(long hertz)
+		{
+			if (hertz < 1000L)
 			{
-				mega = mega.TrimEnd('0').TrimEnd('.');
+				return hertz.ToString(CultureInfo.InvariantCulture) + " 赫";
 			}
-			return mega + " 兆赫";
+			bool kilo = hertz < 1000000L;
+			string text = kilo
+				? (hertz / 1000.0).ToString("0.000", CultureInfo.InvariantCulture)
+				: (hertz / 1000000.0).ToString("0.00000", CultureInfo.InvariantCulture);
+			if (text.IndexOf('.') >= 0)
+			{
+				text = text.TrimEnd('0').TrimEnd('.');
+			}
+			return text + (kilo ? " 千赫" : " 兆赫");
 		}
 	}
 }
