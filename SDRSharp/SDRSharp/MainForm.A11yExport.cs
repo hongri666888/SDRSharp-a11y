@@ -48,7 +48,11 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Diag("EXPORT ok path=" + path + " count=" + count + " source=" + this._signalListSource + " band=" + this._activeBandIndex + " noise=" + this._signalListNoiseDb.ToString("0.0", CultureInfo.InvariantCulture));
 			}
 			// 时间念成「14 点 3 分」而不是「14 点 03 分」：读屏对补零的分钟常念成「零三」，听着别扭。
-			this._accessibilityAnnouncer.Announce("已保存 " + count + " 条，时间 " + now.Hour + " 点 " + now.Minute + " 分", false);
+			// 存哪儿只说一次：这是每次都能从 F1 帮助查到的信息，反复念只会拖长每次保存的反馈。
+			// 列表已经关掉时数组仍是上一次的快照，这时先点明「上次列表」，免得当成刚扫的结果。
+			string where = this.OnceHint("export-path", "，存在程序目录的 TestLogs 里");
+			string freshness = this._signalListActive ? string.Empty : "上次列表，";
+			this._accessibilityAnnouncer.Announce(freshness + "已保存 " + count + " 条，时间 " + now.Hour + " 点 " + now.Minute + " 分" + where, false);
 		}
 
 		/// <summary>
@@ -61,7 +65,11 @@ namespace SDRSharp
 		{
 			StringBuilder builder = new StringBuilder();
 			builder.Append("# SDR# 信号记录\r\n");
-			builder.Append("# 时间：").Append(now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("\r\n");
+			// 两个时间都写：数据时间说明这份记录是哪一刻的频谱，导出时间说明文件是哪一刻生成的。
+			// 列表关掉后数组还在，隔一阵再导出，两者就会拉开差距，事后看文件也不必猜。
+			DateTime taken = (this._signalListSnapshotAt == DateTime.MinValue) ? now : this._signalListSnapshotAt;
+			builder.Append("# 数据时间：").Append(taken.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("\r\n");
+			builder.Append("# 导出时间：").Append(now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("\r\n");
 			builder.Append("# 来源：").Append((this._signalListSource == MainForm.SignalListSource.Scan) ? "波段扫描" : "实时频谱快照").Append("\r\n");
 			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{

@@ -44,6 +44,12 @@ namespace SDRSharp
 		private int _signalListBinCount;
 		/// <summary>有没有抓过至少一次。空列表本身也是一次有效快照，新鲜度看这个标志，不看条数。</summary>
 		private bool _signalListSnapshotMade;
+		/// <summary>
+		/// 快照的采集时刻，与「写文件的时刻」分开记。
+		/// 列表关掉之后数组还留着，用户过一阵再按保存，写进去的是旧数据；
+		/// 表头要是只写导出时间，事后就没法判断这份记录有多旧。
+		/// </summary>
+		private DateTime _signalListSnapshotAt;
 
 		/// <summary>信号列表的数据来源。Live 会跟着频率变化自动重扫；Scan 不会——
 		/// 扫描结果是整段波段的沉淀，不该因为调了下频率就作废。</summary>
@@ -116,6 +122,7 @@ namespace SDRSharp
 			this._signalListCenterFrequency = this.spectrumAnalyzer.CenterFrequency;
 			this._signalListBinCount = this.spectrumAnalyzer.SpectrumBinCount;
 			this._signalListSnapshotMade = true;
+			this._signalListSnapshotAt = DateTime.Now;
 			if (this._signalListCursor >= this._signalListFrequencies.Length)
 			{
 				this._signalListCursor = this._signalListFrequencies.Length - 1;

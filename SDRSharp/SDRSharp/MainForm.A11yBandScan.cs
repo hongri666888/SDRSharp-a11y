@@ -643,6 +643,7 @@ namespace SDRSharp
 			// 跨片的底噪各不相同，统一分级没有意义，置 NaN 让播报只念频率和分贝。
 			this._signalListNoiseDb = float.NaN;
 			this._signalListSnapshotMade = true;
+			this._signalListSnapshotAt = DateTime.Now;
 			this._signalListCursor = 0;
 			this._signalListSource = MainForm.SignalListSource.Scan;
 			this._signalListActive = true;
