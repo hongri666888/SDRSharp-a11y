@@ -1200,7 +1200,9 @@ namespace SDRSharp
 			}
 			set
 			{
-				this.agcThresholdNumericUpDown.Value = value;
+				// 量程收到负 80 之后，远程控制和旧配置都可能送来更低的刻度；
+				// NumericUpDown 超界直接抛 ArgumentOutOfRangeException，这里一律夹到边界。
+				this.agcThresholdNumericUpDown.Value = MainForm.ClampControlValue(this.agcThresholdNumericUpDown, value);
 			}
 		}
 
@@ -2574,7 +2576,7 @@ namespace SDRSharp
 			this.agcThresholdNumericUpDown.Maximum = new decimal(new int[4]);
 			this.agcThresholdNumericUpDown.Minimum = new decimal(new int[4]
 			{
-				160,
+				80,
 				0,
 				0,
 				-2147483648
@@ -4618,7 +4620,7 @@ namespace SDRSharp
 			Array.Copy(raw, seed, Math.Min(raw.Length, seed.Length));
 			seed[12] = 1;
 			seed[13] = 0;
-			seed[14] = -100;
+			seed[14] = -50;
 			seed[15] = 100;
 			seed[16] = 0;
 			seed[17] = 0;
@@ -4740,7 +4742,7 @@ namespace SDRSharp
 			}
 			if (state == null || state.Length <= 14)
 			{
-				normalized[14] = Utils.GetIntSetting("agcThreshold", -100);
+				normalized[14] = Utils.GetIntSetting("agcThreshold", -50);
 			}
 			if (state == null || state.Length <= 15)
 			{
@@ -7507,7 +7509,7 @@ namespace SDRSharp
 			this.cwShiftNumericUpDown_ValueChanged(null, null);
 			this.agcCheckBox.Checked = Utils.GetBooleanSetting("useAGC");
 			this.agcCheckBox_CheckedChanged(null, null);
-			this.agcThresholdNumericUpDown.Value = Utils.GetIntSetting("agcThreshold", -100);
+			this.agcThresholdNumericUpDown.Value = MainForm.ClampControlValue(this.agcThresholdNumericUpDown, Utils.GetIntSetting("agcThreshold", -50));
 			this.agcThresholdNumericUpDown_ValueChanged(null, null);
 			this.agcDecayNumericUpDown.Value = Utils.GetIntSetting("agcDecay", 100);
 			this.agcDecayNumericUpDown_ValueChanged(null, null);
