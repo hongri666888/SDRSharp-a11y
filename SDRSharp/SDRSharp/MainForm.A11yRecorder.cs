@@ -93,8 +93,8 @@ namespace SDRSharp
 			}
 			catch (Exception ex)
 			{
-				// 程序目录不可写（以后装到 Program Files 就会这样）时退到"我的音乐"，
-				// 换一个能写的地方继续，而不是让用户自己去找原因。
+				// 配置项把录音目录指到了别处、而那里写不进去时，兜回程序目录的录音文件夹。
+				// 不再退到"我的音乐"：同一台机器上分成两处，换台电脑就找不全了。
 				if (recorder == null)
 				{
 					string fallback = this.ResolveRecordingFallbackFolder();
@@ -278,18 +278,13 @@ namespace SDRSharp
 			return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "录音");
 		}
 
+		/// <summary>
+		/// 兜底目录也回程序目录：只有配置项把录音目录指到别处、而那里写不进去时才走到这里。
+		/// 不散落到"我的音乐"，是为了让所有录音始终待在软件旁边，换台电脑拷过去就能听。
+		/// </summary>
 		private string ResolveRecordingFallbackFolder()
 		{
-			string music = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
-			if (string.IsNullOrEmpty(music))
-			{
-				music = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-			}
-			if (string.IsNullOrEmpty(music))
-			{
-				return Path.GetTempPath();
-			}
-			return Path.Combine(music, "SDR录音");
+			return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "录音");
 		}
 
 		private static long GetFreeMegabytes(string path)

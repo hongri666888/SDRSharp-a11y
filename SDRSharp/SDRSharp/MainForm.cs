@@ -3418,6 +3418,7 @@ namespace SDRSharp
 			this.InitializeGUI();
 			this.InitializeAccessibility();
 			this.InstallAudioRecorder();
+			this.NotifyStorageWarnings();
 		}
 
 		/// <summary>
@@ -5321,12 +5322,14 @@ namespace SDRSharp
 		private void LoadFavoriteStations()
 		{
 			this._favoriteStations.Clear();
-			string text = Utils.GetStringSetting(MainForm.FavoriteStationsSettingKey, string.Empty);
+			// 收藏已经搬进程序目录的中文文件夹，这里优先读文件；
+			// 只有文件还没生成时才回退到旧配置键，并在读的过程中完成迁移。
+			string text = this.ReadFavoriteStationsText();
 			if (string.IsNullOrEmpty(text))
 			{
 				return;
 			}
-			string[] array = text.Split(',');
+			string[] array = MainForm.SplitFavoriteEntries(text);
 			for (int i = 0; i < array.Length; i++)
 			{
 				string entry = array[i].Trim();
@@ -5500,7 +5503,7 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 把收藏列表写回配置。每次增删后立即调用，不等退出，
+		/// 把收藏列表写回程序目录的收藏电台文件。每次增删后立即调用，不等退出，
 		/// 避免程序异常终止时丢掉刚收藏的电台。
 		/// </summary>
 		private void SaveFavoriteStations()
@@ -5521,7 +5524,14 @@ namespace SDRSharp
 				}
 				array[i] = text;
 			}
-			Utils.SaveSetting(MainForm.FavoriteStationsSettingKey, string.Join(",", array));
+			if (this.WriteFavoriteStationsText(string.Join(",", array)))
+			{
+				return;
+			}
+			if (this._accessibilityAnnouncer != null)
+			{
+				this._accessibilityAnnouncer.Announce("收藏已改，但保存到收藏电台文件失败，重启后可能丢失", false);
+			}
 		}
 
 		/// <summary>比较两份设置快照是否完全一致；任一方为空都算不一致。</summary>
@@ -7260,7 +7270,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。";
 			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，Escape 退出。";
 			text += "F9 扫描当前波段内的全部频率，Ctrl 加 F9 是循环扫描，Escape 停止或者让位；扫描结果会进入信号列表。";
-			text += "Ctrl 加 Shift 加 E 把信号列表存成文本文件，放在程序目录的 TestLogs 下，扫描结果离开列表或退出程序都还在；文件名带时分秒，每按一次新增一个文件。";
+			text += "Ctrl 加 Shift 加 E 把信号列表存成文本文件，放在程序目录的信号列表文件夹里，扫描结果离开列表或退出程序都还在；文件名带时分秒，每按一次新增一个文件。";
 			text += "全局频率快捷键：Ctrl 加 Shift 加上下键调谐频率，Ctrl 加 Shift 加左右键调整频率步进。";
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
@@ -7275,7 +7285,7 @@ namespace SDRSharp
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
-			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。";
+			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。收藏存在程序目录的收藏电台文件夹里，是一个能用记事本打开的文本文件，整个程序目录拷到别的电脑，收藏也跟着过去。";
 			text += "Ctrl 加 R 开始或停止录音，把解调后的声音存成 wav 文件，录音期间调音量不影响文件内容。停止接收、换带宽或换模式导致采样率变化、达到录音时长上限、磁盘快满，四种情况都会自动停止并说明原因。";
 			text += "Ctrl 加 Shift 加 R 打开录音文件夹。文件就在程序目录的录音文件夹里，跟着软件走，整个程序目录搬到别处录音也还在；文件名带时间、频率和解调模式，例如 SDR-20261126-194012-145.500MHz-AM.wav。";
 			this._accessibilityAnnouncer.Announce(text, false);

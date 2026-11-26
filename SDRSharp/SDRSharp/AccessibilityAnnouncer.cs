@@ -131,7 +131,7 @@ namespace SDRSharp
 			this._precisionMode = AccessibilityAnnouncer.ReadPrecisionMode();
 			this._fineResolutionHz = AccessibilityAnnouncer.ReadInt("A11y.FineResolutionHz", 10, 1, 10000);
 			this._diagEnabled = ReadBool("A11y.DiagLog", false);
-			this._diagPath = ReadString("A11y.DiagLogPath", "D:\\SDRSharp\\TestLogs\\a11y_diag.log");
+			this._diagPath = AccessibilityAnnouncer.ResolveDiagPath(ReadString("A11y.DiagLogPath", string.Empty));
 			if (this._diagEnabled)
 			{
 				this._diagTimer.Interval = 20;
@@ -990,6 +990,24 @@ namespace SDRSharp
 				return defaultValue;
 			}
 			return text;
+		}
+
+		/// <summary>
+		/// 诊断日志跟着程序目录走。配置里写相对路径（例如 TestLogs\a11y_diag.log），
+		/// 一律按程序目录解析，整个目录搬到别的盘日志也跟过去；
+		/// 真要指到别处就写绝对路径，照用不误。
+		/// </summary>
+		private static string ResolveDiagPath(string configured)
+		{
+			if (string.IsNullOrEmpty(configured))
+			{
+				configured = Path.Combine("TestLogs", "a11y_diag.log");
+			}
+			if (Path.IsPathRooted(configured))
+			{
+				return configured;
+			}
+			return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, configured);
 		}
 
 		/// <summary>

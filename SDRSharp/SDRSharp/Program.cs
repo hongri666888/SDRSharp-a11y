@@ -42,7 +42,17 @@ namespace SDRSharp
 			{
 				stringBuilder.AppendLine("at " + stackFrame.GetMethod().Module.Name + "." + stackFrame.GetMethod().ReflectedType.Name + "." + stackFrame.GetMethod().Name + "  (IL offset: 0x" + stackFrame.GetILOffset().ToString("x") + ")");
 			}
-			File.WriteAllText("crash.txt", ex.Message + Environment.NewLine + stringBuilder);
+			// 固定写到程序目录的 TestLogs：从快捷方式启动时工作目录不一定是程序目录，
+			// 用相对路径会把 crash.txt 落在别处，事后找不到。
+			try
+			{
+				string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestLogs");
+				Directory.CreateDirectory(folder);
+				File.WriteAllText(Path.Combine(folder, "crash.txt"), ex.Message + Environment.NewLine + stringBuilder);
+			}
+			catch (Exception)
+			{
+			}
 		}
 	}
 }

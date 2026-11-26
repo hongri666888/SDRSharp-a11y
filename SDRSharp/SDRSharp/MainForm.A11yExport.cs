@@ -8,12 +8,12 @@ namespace SDRSharp
 	public partial class MainForm
 	{
 		/// <summary>
-		/// Ctrl+Shift+E：把当前信号列表存成文本文件，落在程序目录的 TestLogs 下。
+		/// Ctrl+Shift+E：把当前信号列表存成文本文件，落在程序目录的"信号列表"文件夹里。
 		/// 扫描结果是整段波段的沉淀，只要再按一次 F8 就被实时快照覆盖，程序一退出更是什么都不剩；
 		/// 明眼人可以截屏留档，读屏用户只能靠这个把结果落到磁盘上。
 		/// 内容与列表同源：同一份快照、同一套分级判据，不重新采一次频谱——
 		/// 存下来的必须正好是他刚才用上下键听过的那些条目，多一条少一条都会让人对不上。
-		/// 只在有内容时写盘，空列表不生成空文件，避免 TestLogs 里堆一串无用文件。
+		/// 只在有内容时写盘，空列表不生成空文件，避免文件夹里堆一串无用文件。
 		/// </summary>
 		private void ExportSignalListForKeyboard()
 		{
@@ -25,7 +25,7 @@ namespace SDRSharp
 			}
 			DateTime now = DateTime.Now;
 			// 程序目录，不是当前工作目录：双击 bat 启动和从快捷方式启动的工作目录不一定相同。
-			string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestLogs");
+			string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "信号列表");
 			string prefix = (this._signalListSource == MainForm.SignalListSource.Scan) ? "scan-" : "signals-";
 			string path = Path.Combine(directory, prefix + now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt");
 			try
@@ -40,7 +40,7 @@ namespace SDRSharp
 				{
 					this._accessibilityAnnouncer.Diag("EXPORT fail path=" + path + " ex=" + ex.GetType().Name + " msg=" + ex.Message);
 				}
-				this._accessibilityAnnouncer.Announce("保存失败，写不进 TestLogs 目录", false);
+				this._accessibilityAnnouncer.Announce("保存失败，写不进信号列表文件夹", false);
 				return;
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
@@ -50,7 +50,7 @@ namespace SDRSharp
 			// 时间念成「14 点 3 分」而不是「14 点 03 分」：读屏对补零的分钟常念成「零三」，听着别扭。
 			// 存哪儿只说一次：这是每次都能从 F1 帮助查到的信息，反复念只会拖长每次保存的反馈。
 			// 列表已经关掉时数组仍是上一次的快照，这时先点明「上次列表」，免得当成刚扫的结果。
-			string where = this.OnceHint("export-path", "，存在程序目录的 TestLogs 里");
+			string where = this.OnceHint("export-path", "，存在程序目录的信号列表文件夹里");
 			string freshness = this._signalListActive ? string.Empty : "上次列表，";
 			this._accessibilityAnnouncer.Announce(freshness + "已保存 " + count + " 条，时间 " + now.Hour + " 点 " + now.Minute + " 分" + where, false);
 		}
