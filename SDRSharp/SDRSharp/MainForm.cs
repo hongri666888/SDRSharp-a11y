@@ -4129,11 +4129,7 @@ namespace SDRSharp
 					case Keys.Subtract:
 						this.AdjustCwToneForKeyboard(-1);
 						return true;
-					// 打开录音目录：录音存哪儿、录了些什么，盲人用户需要一个能直接摸到的地方。
-					// 取 O 是 Open；R 已经给了 Ctrl+Shift+R 切 RAW 解调，不能再占。
-					case Keys.O:
-						this.OpenRecordingFolderForKeyboard();
-						return true;
+					// 打开录音目录放在 Shift 精调组里，见下面的 R 分支。
 					case Keys.Q:
 						this.ToggleSquelchForKeyboard();
 						return true;
@@ -4280,6 +4276,11 @@ namespace SDRSharp
 						return true;
 					case Keys.F12:
 						this.AdjustAgcSlopeForKeyboard(-1, true);
+						return true;
+					// 打开录音目录：取 R，和 Ctrl 加 R 录音同一个字母，一个管录、一个管找。
+					// 这里没有 r 的其他用途，Ctrl 加 Shift 加 R 则留给切 RAW 解调。
+					case Keys.R:
+						this.OpenRecordingFolderForKeyboard();
 						return true;
 				}
 				return false;
@@ -7287,7 +7288,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
 			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。收藏存在程序目录的收藏电台文件夹里，是一个能用记事本打开的文本文件，整个程序目录拷到别的电脑，收藏也跟着过去。";
 			text += "Ctrl 加 R 开始或停止录音，把解调后的声音存成 wav 文件，录音期间调音量不影响文件内容。停止接收、换带宽或换模式导致采样率变化、达到录音时长上限、磁盘快满，四种情况都会自动停止并说明原因。";
-			text += "Ctrl 加 Shift 加 O 打开录音文件夹。文件就在程序目录的录音文件夹里，跟着软件走，整个程序目录搬到别处录音也还在；文件名带时间、频率和解调模式，例如 SDR-20261126-194012-145.500MHz-AM.wav。";
+			text += "Shift 加 R 打开录音文件夹。文件就在程序目录的录音文件夹里，跟着软件走，整个程序目录搬到别处录音也还在；文件名带时间、频率和解调模式，例如 SDR-20261126-194012-145.500MHz-AM.wav。";
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
 
