@@ -97,7 +97,7 @@ namespace SDRSharp
 			{
 				stringBuilder.Append("，最强的是 ").Append(this.DescribeSignalListEntry(0));
 			}
-			stringBuilder.Append(this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，R 刷新，F1 听快捷键，Escape 退出"));
+			stringBuilder.Append(this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，R 刷新，Ctrl 加 Shift 加 E 保存成文件，F1 听快捷键，Escape 退出"));
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 		}
 

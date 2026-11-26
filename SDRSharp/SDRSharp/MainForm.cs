@@ -4190,6 +4190,10 @@ namespace SDRSharp
 					case Keys.S:
 						this.AddFavoriteStationForKeyboard();
 						return true;
+					// E 取 Export：把信号列表原样落到 TestLogs，扫描结果不因退出而丢。
+					case Keys.E:
+						this.ExportSignalListForKeyboard();
+						return true;
 					case Keys.Delete:
 						this.RemoveFavoriteStationForKeyboard();
 						return true;
@@ -7200,6 +7204,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。";
 			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，Escape 退出。";
 			text += "F9 扫描当前波段内的全部频率，Ctrl 加 F9 是循环扫描，Escape 停止或者让位；扫描结果会进入信号列表。";
+			text += "Ctrl 加 Shift 加 E 把信号列表存成文本文件，放在程序目录的 TestLogs 下，扫描结果离开列表或退出程序都还在；文件名带时分秒，每按一次新增一个文件。";
 			text += "全局频率快捷键：Ctrl 加 Shift 加上下键调谐频率，Ctrl 加 Shift 加左右键调整频率步进。";
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
