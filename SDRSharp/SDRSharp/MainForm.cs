@@ -6677,7 +6677,23 @@ namespace SDRSharp
 			case DetectorType.NFM:
 			case DetectorType.AM:
 			{
-				string text = this.SquelchEnabled ? ("静噪 开，阈值 " + this.SquelchThreshold) : "静噪 关";
+				string text;
+				if (!this.SquelchEnabled)
+				{
+					text = "静噪 关";
+				}
+				else if (this._vfo.DetectorType == DetectorType.AM)
+				{
+					// AM 阈值是一格一分贝的线性刻度，整体平移 150：0 是负 150，100 是负 50。
+					// 概览里补上等效门限，用户才知道当前设置会掐掉多弱的信号，
+					// 不必为了听这个值去按 Shift 加 F1 改一格再改回来。
+					// Ctrl+F2 的十八项原始清单仍念刻度值，那份是逐项核对用的。
+					text = "静噪 开，阈值 " + this.SquelchThreshold + "，约" + MainForm.FormatDecibels((float)(this.SquelchThreshold - 150));
+				}
+				else
+				{
+					text = "静噪 开，阈值 " + this.SquelchThreshold;
+				}
 				if (this._vfo.DetectorType == DetectorType.AM)
 				{
 					if (this.lockCarrierCheckBox.Checked)
