@@ -5240,7 +5240,13 @@ namespace SDRSharp
 			}
 			else
 			{
-				text = "静噪阈值 " + next + (enabled ? string.Empty : "，静噪未开启");
+				text = "静噪阈值 " + next;
+			}
+			// 撞墙那句原本只报「已达最大」，静噪关着的时候会漏掉「未开启」，
+			// 用户会以为静噪正卡在 100 生效。改成三句都补一次状态。
+			if (!enabled)
+			{
+				text += "，静噪未开启";
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
