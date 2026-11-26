@@ -3417,6 +3417,7 @@ namespace SDRSharp
 			this.InitializeComponent();
 			this.InitializeGUI();
 			this.InitializeAccessibility();
+			this.InstallAudioRecorder();
 		}
 
 		/// <summary>
@@ -4072,8 +4073,22 @@ namespace SDRSharp
 			bool plainGroup = !ctrl && !shift && !alt;
 			bool coarseGroup = ctrl && shift && !alt;
 			bool fineGroup = shift && !ctrl && !alt;
-			if (!plainGroup && !coarseGroup && !fineGroup)
+			// 单 Ctrl 只有录音一个用途。单独列一组，是为了让 Ctrl+R 在信号列表里
+			// 也能用（列表把带修饰键的 R 交回这里），同时不把其他 Ctrl 组合放进来。
+			bool ctrlGroup = ctrl && !shift && !alt;
+			if (!plainGroup && !coarseGroup && !fineGroup && !ctrlGroup)
 			{
+				return false;
+			}
+			if (ctrlGroup)
+			{
+				switch (key)
+				{
+					// 录音：Ctrl 加 R 取 Record，单手按得到；裸 R 已经给了"切 RAW 解调"，不能复用。
+					case Keys.R:
+						this.ToggleRecordingForKeyboard();
+						return true;
+				}
 				return false;
 			}
 			if (coarseGroup)
@@ -4112,6 +4127,11 @@ namespace SDRSharp
 					case Keys.OemMinus:
 					case Keys.Subtract:
 						this.AdjustCwToneForKeyboard(-1);
+						return true;
+					// 打开录音目录：录音存哪儿、录了些什么，盲人用户需要一个能直接摸到的地方。
+					// 取 R 与 Ctrl+R 成对，一个管录、一个管找。
+					case Keys.R:
+						this.OpenRecordingFolderForKeyboard();
 						return true;
 					case Keys.Q:
 						this.ToggleSquelchForKeyboard();
@@ -7256,6 +7276,8 @@ namespace SDRSharp
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
 			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。";
+			text += "Ctrl 加 R 开始或停止录音，把解调后的声音存成 wav 文件，录音期间调音量不影响文件内容。停止接收、换带宽或换模式导致采样率变化、达到录音时长上限、磁盘快满，四种情况都会自动停止并说明原因。";
+			text += "Ctrl 加 Shift 加 R 打开录音文件夹。文件就在程序目录的录音文件夹里，跟着软件走，整个程序目录搬到别处录音也还在；文件名带时间、频率和解调模式，例如 SDR-20261126-194012-145.500MHz-AM.wav。";
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
 

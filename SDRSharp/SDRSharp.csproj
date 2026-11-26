@@ -124,6 +124,7 @@
     <Compile Include="SDRSharp\MainForm.A11yAgc.cs" />
     <Compile Include="SDRSharp\MainForm.A11ySignalMeter.cs" />
     <Compile Include="SDRSharp\MainForm.A11yExport.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yRecorder.cs" />
     <Compile Include="SDRSharp\SharpControlProxy.cs" />
   </ItemGroup>
   <ItemGroup>
