@@ -694,6 +694,28 @@ namespace SDRSharp
 		private bool _bandwidthUserAdjusted;
 
 		/// <summary>
+		/// 撞墙播报闭锁窗口。按住快捷键时 Windows 每 30 毫秒重复触发一次：带宽和静噪走的是
+		/// 防抖首沿策略，仍会每 250 毫秒念一遍同一个数；音量和音调每次都念，更密。
+		/// 同一个 key（参数名 + 方向 + 边界值）在这个窗口内重复撞墙只念一次。
+		/// </summary>
+		private const int WallAnnounceRepeatMs = 800;
+		private string _wallAnnounceKey;
+		private DateTime _wallAnnounceAt;
+
+		/// <summary>
+		/// 撞墙播报是否应当被抑制。返回 true 时调用方直接返回，既不播报也不排队。
+		/// wallKey 必须带参数名，避免不同参数共用闭锁互相压制。
+		/// </summary>
+		private bool SuppressRepeatedWallAnnouncement(string wallKey)
+		{
+			bool repeated = (this._wallAnnounceKey == wallKey)
+				&& ((DateTime.Now - this._wallAnnounceAt).TotalMilliseconds < (double)MainForm.WallAnnounceRepeatMs);
+			this._wallAnnounceKey = wallKey;
+			this._wallAnnounceAt = DateTime.Now;
+			return repeated;
+		}
+
+		/// <summary>
 		/// 键盘切模式的播报推迟到本轮消息处理完、带宽压实之后再发。
 		/// 同步路径上 NumericUpDown 可能被旧值回写一次，抢在压实前播报就会念出错误带宽。
 		/// </summary>
@@ -5093,6 +5115,18 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT VOLUME dir=" + direction + " from=" + current + " to=" + next + " min=" + minimum + " max=" + maximum);
 			}
+			// 顶到上限或静音端后继续按住，每条都即时播报会连成一串，这里压一层。
+			if (next == current)
+			{
+				if (this.SuppressRepeatedWallAnnouncement("volume:" + direction + ":" + next))
+				{
+					return;
+				}
+			}
+			else
+			{
+				this._wallAnnounceKey = null;
+			}
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
 
@@ -5209,6 +5243,18 @@ namespace SDRSharp
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT SQUELCH dir=" + direction + " step=" + step + " current=" + current + " next=" + next + " enabled=" + (enabled ? "1" : "0") + " vfo=" + this._vfo.SquelchThreshold);
+			}
+			// 顶到 0 或 100 后继续按住，防抖首沿仍会每 250 毫秒念一遍，这里再压一层。
+			if (next == current)
+			{
+				if (this.SuppressRepeatedWallAnnouncement("squelch:" + direction + ":" + next))
+				{
+					return;
+				}
+			}
+			else
+			{
+				this._wallAnnounceKey = null;
 			}
 			this._accessibilityAnnouncer.Announce(text, true);
 		}
@@ -5849,8 +5895,19 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT BANDWIDTH dir=" + direction + " fine=" + (fine ? "1" : "0") + " current=" + current + " next=" + next + " min=" + minimum + " max=" + maximum);
 			}
-			// 防抖：按住不放时 Windows 每 30 毫秒重复一次，撞到顶边会每秒念三十多遍同一个数。
-			// 传 true 后首按立即出声、连按只念最终值，与静噪阈值快捷键同一套策略。
+			// 撞墙闭锁：next 等于 current 只可能发生在被上下限夹住时。按住不放会以 30 毫秒
+			// 的节奏反复撞同一边界，防抖的首沿逻辑仍会每 250 毫秒念一遍，所以这里再做一层。
+			if (next == current)
+			{
+				if (this.SuppressRepeatedWallAnnouncement("bandwidth:" + direction + ":" + next))
+				{
+					return;
+				}
+			}
+			else
+			{
+				this._wallAnnounceKey = null;
+			}
 			this._accessibilityAnnouncer.Announce(text, true);
 		}
 
@@ -5943,6 +6000,18 @@ namespace SDRSharp
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT CWTONE dir=" + direction + " from=" + current + " to=" + next + " edge=" + (reachedEdge ? "1" : "0"));
+			}
+			// 这条播报不带防抖，顶到边界后按住会每秒念三十多遍，必须在这里拦。
+			if (reachedEdge)
+			{
+				if (this.SuppressRepeatedWallAnnouncement("cwtone:" + direction + ":" + next))
+				{
+					return;
+				}
+			}
+			else
+			{
+				this._wallAnnounceKey = null;
 			}
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
