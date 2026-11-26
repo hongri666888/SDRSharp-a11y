@@ -52,11 +52,19 @@ namespace SDRSharp
 				{
 					// 允许别的程序同时打开：用户很可能正拿着记事本看这个文件，
 					// 这时用默认共享方式读会直接失败，收藏会莫名其妙变空。
+					string text;
 					using (FileStream stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
 					using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true))
 					{
-						return reader.ReadToEnd();
+						text = reader.ReadToEnd();
 					}
+					if (text.IndexOf(',') >= 0)
+					{
+						// 1.6.2 之前写成了一行多条，顺手按一行一条重排。
+						// 写不进去（只读目录、被别人占着）也不影响本次使用，读的时候本来就兼容逗号。
+						this.WriteFavoriteStationsText(text);
+					}
+					return text;
 				}
 			}
 			catch (Exception ex)
@@ -112,7 +120,18 @@ namespace SDRSharp
 					{
 						continue;
 					}
-					builder.Append(line).Append("\r\n");
+					// 旧版本保存时用逗号把多条挤在一行，用户手改也可能这样；
+					// 条目本身只用冒号和竖线，不含逗号，所以这里拆是安全的。
+					string[] entries = line.Split(',');
+					for (int j = 0; j < entries.Length; j++)
+					{
+						string entry = entries[j].Trim();
+						if (entry.Length == 0)
+						{
+							continue;
+						}
+						builder.Append(entry).Append("\r\n");
+					}
 				}
 				File.WriteAllText(temp, builder.ToString(), new UTF8Encoding(false));
 				if (File.Exists(file))

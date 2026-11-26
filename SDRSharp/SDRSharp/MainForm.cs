@@ -5525,7 +5525,7 @@ namespace SDRSharp
 				}
 				array[i] = text;
 			}
-			if (this.WriteFavoriteStationsText(string.Join(",", array)))
+			if (this.WriteFavoriteStationsText(string.Join("\n", array)))
 			{
 				return;
 			}
