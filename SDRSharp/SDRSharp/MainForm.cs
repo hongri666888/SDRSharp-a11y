@@ -5849,7 +5849,9 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT BANDWIDTH dir=" + direction + " fine=" + (fine ? "1" : "0") + " current=" + current + " next=" + next + " min=" + minimum + " max=" + maximum);
 			}
-			this._accessibilityAnnouncer.Announce(text, false);
+			// 防抖：按住不放时 Windows 每 30 毫秒重复一次，撞到顶边会每秒念三十多遍同一个数。
+			// 传 true 后首按立即出声、连按只念最终值，与静噪阈值快捷键同一套策略。
+			this._accessibilityAnnouncer.Announce(text, true);
 		}
 
 		/// <summary>
