@@ -12,6 +12,7 @@ namespace SDRSharp
 		/// </summary>
 		private bool _signalMeterActive;
 		private int _signalMeterTicks;
+		private int _signalMeterFlushTicks;
 		private float _signalMeterLastDb = float.NaN;
 
 		/// <summary>
@@ -25,6 +26,12 @@ namespace SDRSharp
 
 		/// <summary>小于这个变化不播，避免读数微抖就刷屏。</summary>
 		private const float SignalMeterChangeDb = 2f;
+
+		/// <summary>
+		/// 每五拍（约一百毫秒）检查一次积压的后台播报。
+		/// 比整秒快得多，是因为补发的意义就在于「帮助一念完马上补当前值」。
+		/// </summary>
+		private const int SignalMeterFlushTicks = 5;
 
 		/// <summary>DescribeLevel 在「没有信号」时返回的那一个词，判定与 F2 同源。</summary>
 		private const string SignalMeterQuietVerdict = "底噪";
@@ -75,6 +82,14 @@ namespace SDRSharp
 			if (!this._signalMeterActive)
 			{
 				return;
+			}
+			// 长播报（F1 帮助、F2 状态）念的同时，读数只在槽位里滚动覆盖。
+			// 这里负责在朗读一空下来时把最新那条补上，而不是等用户再按一次键。
+			this._signalMeterFlushTicks++;
+			if (this._signalMeterFlushTicks >= MainForm.SignalMeterFlushTicks)
+			{
+				this._signalMeterFlushTicks = 0;
+				this._accessibilityAnnouncer.TryFlushBackground();
 			}
 			this._signalMeterTicks++;
 			if (this._signalMeterTicks < MainForm.SignalMeterIntervalTicks)
@@ -130,6 +145,8 @@ namespace SDRSharp
 			}
 			this._signalMeterActive = false;
 			this._signalMeterTicks = 0;
+			this._signalMeterFlushTicks = 0;
+			this._accessibilityAnnouncer.ClearBackgroundPending();
 			this._signalMeterLastDb = float.NaN;
 			this._signalMeterLastVerdict = null;
 			if (this._accessibilityAnnouncer.DiagEnabled)

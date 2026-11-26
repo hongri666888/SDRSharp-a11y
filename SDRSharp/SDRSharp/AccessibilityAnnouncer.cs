@@ -97,6 +97,18 @@ namespace SDRSharp
 		private string _pendingText;
 		private DateTime _lastSpoken = DateTime.MinValue;
 
+		/// <summary>后台播报待发槽位。只保留最新一条，绝不排队。</summary>
+		private string _backgroundPending;
+
+		/// <summary>待发内容的产生时刻，用来判定它是否已经过时。</summary>
+		private DateTime _backgroundPendingAt = DateTime.MinValue;
+
+		/// <summary>
+		/// 待发内容的最长存活时间。超过就丢掉——用户要的是「现在多强」，
+		/// 念一条半分钟前的读数比不念更糟。
+		/// </summary>
+		private const int BackgroundPendingMaxAgeMs = 8000;
+
 		internal AccessibilityAnnouncer(Control target)
 		{
 			this._target = target;
@@ -365,9 +377,58 @@ namespace SDRSharp
 			{
 				return;
 			}
+			if (ZdsrSpeech.GetState() == 3)
+			{
+				// 朗读中：只覆盖槽位，绝不排队。
+				// 若照旧直接交出去，念一分钟的 F1 帮助会把这一分钟内攒下的
+				// 几十条信号播报全排在后面，念完帮助再一条条念已经过时的读数。
+				this._backgroundPending = text;
+				this._backgroundPendingAt = DateTime.Now;
+				return;
+			}
+			this._backgroundPending = null;
 			DateTime lastSpoken = this._lastSpoken;
 			this.SpeakNow(text, false);
 			this._lastSpoken = lastSpoken;
+		}
+
+		/// <summary>
+		/// 朗读空闲时补发积压的后台播报，只发最新一条。由监视节拍周期调用。
+		/// 返回 true 表示确实补发了一条。
+		/// </summary>
+		public bool TryFlushBackground()
+		{
+			string text = this._backgroundPending;
+			if (string.IsNullOrEmpty(text))
+			{
+				return false;
+			}
+			if (ZdsrSpeech.GetState() == 3)
+			{
+				return false;
+			}
+			this._backgroundPending = null;
+			if ((DateTime.Now - this._backgroundPendingAt).TotalMilliseconds > (double)AccessibilityAnnouncer.BackgroundPendingMaxAgeMs)
+			{
+				// 攒得太久了。念出来会被当成当前状态，比不念更糟。
+				this.Diag("BG drop stale len=" + text.Length);
+				return false;
+			}
+			this.Diag("BG flush len=" + text.Length + " age=" + (int)(DateTime.Now - this._backgroundPendingAt).TotalMilliseconds);
+			DateTime lastSpoken = this._lastSpoken;
+			this.SpeakNow(text, false);
+			this._lastSpoken = lastSpoken;
+			return true;
+		}
+
+		/// <summary>
+		/// 丢弃尚未补发的后台播报。停止监视时调用，
+		/// 免得关掉监视之后又从队列里冒出一条旧信号。
+		/// </summary>
+		public void ClearBackgroundPending()
+		{
+			this._backgroundPending = null;
+			this._backgroundPendingAt = DateTime.MinValue;
 		}
 
 		/// <summary>
