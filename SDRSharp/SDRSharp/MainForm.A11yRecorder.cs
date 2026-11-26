@@ -13,6 +13,8 @@ namespace SDRSharp
 		private const int RecorderMinFreeMegabytes = 500;
 		private const int RecorderDiskCheckMs = 60000;
 		private const double RecorderSampleRateFallback = 48000.0;
+		// 文件固定写 44.1 千赫：回放端不必重采样，任何声卡都能直接播。
+		private const double RecorderOutputSampleRate = 44100.0;
 		// 每分钟约 5.5 兆（48 千赫、单声道、16 位），掉到 100 兆就停，
 		// 留出写头和改名的余量，也不至于把系统盘塞满。
 		private const int RecorderStopFreeMegabytes = 100;
@@ -129,7 +131,8 @@ namespace SDRSharp
 			{
 				this._recorderTimer.Start();
 			}
-			this.RecorderDiag("REC start path=" + path + " rate=" + sampleRate.ToString("0", CultureInfo.InvariantCulture)
+			this.RecorderDiag("REC start path=" + path + " rateIn=" + sampleRate.ToString("0", CultureInfo.InvariantCulture)
+				+ " rateOut=" + RecorderOutputSampleRate.ToString("0", CultureInfo.InvariantCulture)
 				+ " max=" + maxMinutes + "min mode=" + detector.ToString());
 			string mode = this.DescribeDemodulator();
 			if (string.IsNullOrEmpty(mode))
@@ -215,10 +218,11 @@ namespace SDRSharp
 				return;
 			}
 			double liveRate = this.AudioSampleRate;
-			if (liveRate > 1000.0 && Math.Abs(liveRate - recorder.SampleRateValue) > 1.0)
+			// 和输入采样率比，不能和文件写入率 44100 比：后者是固定的，比了必然不等。
+			if (liveRate > 1000.0 && Math.Abs(liveRate - recorder.InputSampleRateValue) > 1.0)
 			{
-				// 换带宽或换模式会把采样率改掉，同一个文件继续写下去音调就不对了。
-				// 重采样接续的代价远大于"停下来重录一遍"，这里选择停。
+				// 换带宽或换模式会把采样率改掉，而重采样比例在开录时就定死了，
+				// 中途改率必然跑调。停下来重录一遍，比录出一条变调的文件强。
 				this.StopRecordingAndAnnounce("采样率已变化");
 				return;
 			}
@@ -382,7 +386,9 @@ namespace SDRSharp
 	/// 音量增益之前的那一份音频。挂在增益之前是有意的——录音期间调音量不该改变文件内容。
 	///
 	/// 数据布局：交织立体声，左右两路内容相同，取平均降成单声道再存 16 位。
-	/// 线程模型：Process 在音频线程被回调，只做"降混 + 写进预分配块"，绝不碰磁盘；
+	/// 采样率：输入随当前前端走（实测 37.5 千赫），文件一律写 44.1 千赫，
+	/// 中间做一次线性重采样——44.1 是所有声卡都认的值，回放端不必再换算。
+	/// 线程模型：Process 在音频线程被回调，只做"降混、重采样与写块"，绝不碰磁盘；
 	/// 写盘全部交给一个后台线程，队列写满就丢块并计数，宁可丢一小段也不卡音频。
 	/// </summary>
 	internal sealed class A11yAudioRecorder : IRealProcessor, IDisposable
@@ -396,6 +402,11 @@ namespace SDRSharp
 		private readonly byte[] _byteBuffer = new byte[BlockSamples * 2];
 
 		private double _sampleRate;
+		private double _inputRate;
+		private double _resampleStep = 1.0;
+		private float _resampleLast;
+		private double _resamplePhase;
+		private bool _resamplePrimed;
 		private double _maxSeconds;
 		// 输出增益（线性倍数）。SDR# 把音频交给声卡之前会乘 10 的 audioGain 除以 10 次方，
 		// 这台机器上是 50 分贝，也就是十万倍；录音点在那级增益上游，
@@ -420,9 +431,13 @@ namespace SDRSharp
 		private readonly string _tempPath;
 		private readonly string _finalPath;
 
-		public A11yAudioRecorder(double sampleRate, string finalPath, double maxSeconds)
+		public A11yAudioRecorder(double inputSampleRate, string finalPath, double maxSeconds)
 		{
-			this._sampleRate = (sampleRate > 1000.0) ? sampleRate : 48000.0;
+			// 文件一律按 44.1 千赫写：这是所有声卡都认的值，回放端不必再重采样。
+			// 输入采样率随当前前端走（实测 37.5 千赫），两者之差在这里换算掉。
+			this._inputRate = (inputSampleRate > 1000.0) ? inputSampleRate : MainForm.RecorderSampleRateFallback;
+			this._sampleRate = MainForm.RecorderOutputSampleRate;
+			this._resampleStep = this._inputRate / this._sampleRate;
 			this._maxSeconds = (maxSeconds > 1.0) ? maxSeconds : 60.0;
 			this._finalPath = finalPath;
 			this._tempPath = finalPath + ".part";
@@ -483,6 +498,13 @@ namespace SDRSharp
 		public double SampleRateValue
 		{
 			get { return this._sampleRate; }
+		}
+		
+		/// <summary>重采样之前的输入采样率。停录守护拿它和实时采样率比，
+		/// 判断录制途中前端有没有改率；不能拿文件写入率 44100 去比。</summary>
+		public double InputSampleRateValue
+		{
+			get { return this._inputRate; }
 		}
 
 		/// <summary>录音电平倍数，由主窗口按当前输出增益喂进来。</summary>
@@ -548,16 +570,31 @@ namespace SDRSharp
 				float gain = this._outputGain;
 				for (int i = 0; i + 1 < length; i += 2)
 				{
-					float value = (buffer[i] + buffer[i + 1]) * 0.5f * gain;
-					this._pending[this._pendingCount++] = A11yAudioRecorder.ToPcm16(value);
-					if (this._pendingCount >= BlockSamples)
+					float mono = (buffer[i] + buffer[i + 1]) * 0.5f * gain;
+					if (!this._resamplePrimed)
 					{
-						this.PublishPending();
-						if (this._pending == null)
-						{
-							return;
-						}
+						this._resampleLast = mono;
+						this._resamplePrimed = true;
+						continue;
 					}
+					// 线性重采样：输出 44.1 千赫，输入 37.5 千赫时每个输入样本产出约 1.176 个
+					// 输出样本。相位跨块保留，块与块之间不会出现断点。
+					while (this._resamplePhase < 1.0)
+					{
+						float value = this._resampleLast + (mono - this._resampleLast) * (float)this._resamplePhase;
+						this._pending[this._pendingCount++] = A11yAudioRecorder.ToPcm16(value);
+						if (this._pendingCount >= BlockSamples)
+						{
+							this.PublishPending();
+							if (this._pending == null)
+							{
+								return;
+							}
+						}
+						this._resamplePhase += this._resampleStep;
+					}
+					this._resamplePhase -= 1.0;
+					this._resampleLast = mono;
 				}
 			}
 		}
