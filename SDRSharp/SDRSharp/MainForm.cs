@@ -5801,7 +5801,7 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// Ctrl+Shift+Home / End 粗调按当前带宽约 10%，Shift 精调按 1%，至少 10 赫，并保证结果可播报。
+		/// Ctrl+Shift+Home / End 粗调按当前带宽约 10%，Shift 精调按 1%；步长对齐播报精度，并保证结果可播报。
 		/// Home 增大、End 减小；区间取解调模式与当前波段范围的交集（见 GetEffectiveBandwidthRange）。
 		/// </summary>
 		private void AdjustBandwidthForKeyboard(int direction, bool fine)
@@ -5815,9 +5815,16 @@ namespace SDRSharp
 			int minimum;
 			int maximum;
 			this.GetEffectiveBandwidthRange(out minimum, out maximum);
-			// 精调按百分之一走：中波 8 千赫时一步八十赫，粗调一步八百赫，跨度足以听出差别。
+			// 精调按百分之一走，粗调十分之一。
 			double ratio = fine ? 0.01 : 0.1;
 			int delta = Math.Max(10, (int)Math.Round((double)current * ratio / 10.0) * 10);
+			// 千赫以上的带宽只播报、也只保存到 0.1 千赫（100 赫）。步长不对齐这个粒度时，
+			// 写进去的 8910 会被编辑框文本往返拉回 8900：念的数和存下的数分家，
+			// 到上限前一格还会原地打转（8990 反复被拉回 8900，永远报不出已达最大）。
+			if (current >= 1000)
+			{
+				delta = Math.Max(100, (int)Math.Round((double)delta / 100.0) * 100);
+			}
 			int next = Math.Max(minimum, Math.Min(maximum, current + direction * delta));
 			if (next != current)
 			{
@@ -7117,7 +7124,7 @@ namespace SDRSharp
 			text += "全局频率快捷键：Ctrl 加 Shift 加上下键调谐频率，Ctrl 加 Shift 加左右键调整频率步进。";
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
-			text += "上面这些也都能精调：按住 Shift 加上下键，频率一次走当前步进的十分之一；加 Home 或 End，带宽一次变百分之一。射频增益按设备档位走，没有更细的台阶。";
+			text += "上面这些也都能精调：按住 Shift 加上下键，频率一次走当前步进的十分之一；加 Home 或 End，带宽一次约变百分之一。射频增益按设备档位走，没有更细的台阶。";
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五；要更细就按 Shift 加 F1 或 F2，每次一。";
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
