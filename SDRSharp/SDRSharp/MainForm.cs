@@ -4125,6 +4125,11 @@ namespace SDRSharp
 					case Keys.F5:
 						this.ToggleAgcForKeyboard();
 						return true;
+					// 开始/停止接收原本只能 Tab 到按钮再按空格，盲人得数着 Tab 找过去。
+					// 用 Ctrl 加 Shift 加空格，与"开始或停止"这个语义直接对应。
+					case Keys.Space:
+						this.ToggleRadioForKeyboard();
+						return true;
 					// AGC 参数：阈值 F6/F7、衰减 F8/F9、斜率 F11/F12。
 					// 跳过 F10 是有意的：F10 是系统级“激活菜单”键，可能被 WinForms 提前吃掉。
 					case Keys.F6:
@@ -7240,6 +7245,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
 			text += "上面这些也都能精调：按住 Shift 加上下键，频率一次走当前步进的十分之一；加 Home 或 End，带宽一次约变百分之一。射频增益按设备档位走，没有更细的台阶。";
+			text += "Ctrl 加 Shift 加空格 开始或停止接收。";
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五；要更细就按 Shift 加 F1 或 F2，每次一。";
 			text += "AM 模式下的静噪阈值可以换算成分贝：把这个数减一百五十，零就是负一百五十，一百就是负五十。NFM 是另一套刻度，只能比大小。";
@@ -8721,6 +8727,35 @@ namespace SDRSharp
 			{
 				this.StopRadio();
 				MessageBox.Show(this, ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+			}
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+空格：开始或停止接收，与播放按钮同一套动作。
+		/// 多一步播报是必要的：按钮按下有图标变化，键盘按下什么也看不见。
+		/// 启动失败时 StartRadio 自己会走 ReportStartFailure 播报，这里不重复。
+		/// </summary>
+		private void ToggleRadioForKeyboard()
+		{
+			if (this._streamControl != null && this._streamControl.IsPlaying)
+			{
+				this.StopRadio();
+				if (this._accessibilityAnnouncer != null)
+				{
+					this._accessibilityAnnouncer.Diag("SHORTCUT RADIO action=stop");
+					this._accessibilityAnnouncer.Announce("已停止接收", false);
+				}
+				return;
+			}
+			this.StartRadio();
+			if (this._accessibilityAnnouncer != null)
+			{
+				bool playing = this._streamControl != null && this._streamControl.IsPlaying;
+				this._accessibilityAnnouncer.Diag("SHORTCUT RADIO action=start playing=" + (playing ? "1" : "0"));
+				if (playing)
+				{
+					this._accessibilityAnnouncer.Announce("已开始接收", false);
+				}
 			}
 		}
 

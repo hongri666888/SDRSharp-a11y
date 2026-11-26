@@ -255,6 +255,21 @@ namespace SDRSharp
 		private Dictionary<string, string> _deviceCaptureSnapshot;
 
 		/// <summary>
+		/// 刚被拔掉的那个输出设备名。设备插回同名端点时据此自动重连：
+		/// 插进来别的设备不该动音频，只有"还回来的那一个"才值得去接。
+		/// </summary>
+		private string _audioOutputLostName;
+
+		/// <summary>本次插拔里发现失效的设备回来了。先播报，再动手重连。</summary>
+		private string _audioReconnectTarget;
+
+		/// <summary>重连进行中。StopRadio 会忙等 FFT 线程，防重入比追求并发重要。</summary>
+		private bool _audioReconnecting;
+
+		/// <summary>自动重连开关。关掉后只播报不动作，留给用户自己按快捷键。</summary>
+		private bool _autoReconnectAudio;
+
+		/// <summary>
 		/// 构造函数里只读一个配置，不枚举：枚举留到第一拍定时器，
 		/// 那时播报器已经就绪，日志能落地，也不占启动时间。
 		/// </summary>
@@ -262,6 +277,7 @@ namespace SDRSharp
 		{
 			// 默认开：全部代价只是"插拔时枚举一次"，不插拔就一分钱不花，不会越用越慢。
 			this._deviceWatcherEnabled = Utils.GetBooleanSetting("A11y.AnnounceDeviceChanges", true);
+			this._autoReconnectAudio = Utils.GetBooleanSetting("A11y.AutoReconnectAudio", true);
 		}
 
 		/// <summary>由 MainForm.WndProc 调用：只登记"有变动"，枚举留到 600 毫秒后做一次。</summary>
@@ -368,11 +384,25 @@ namespace SDRSharp
 			{
 				clauses.Add("当前输出设备已失效，请在输出设备列表中选择其他设备，再停止后重新开始");
 			}
+			// 失效的那个设备回来了：把"正在重连"并进同一句，用户不用为同一件事听两遍。
+			string reconnectTarget = null;
+			if (this._autoReconnectAudio && !this._audioReconnecting
+				&& !string.IsNullOrEmpty(this._audioReconnectTarget))
+			{
+				reconnectTarget = this._audioReconnectTarget;
+				clauses.Add("正在重新连接音频输出");
+			}
+			this._audioReconnectTarget = null;
 			string text = string.Join("；", clauses.ToArray());
 			this.DeviceLog("DEVICE change: " + text);
 			if (this._accessibilityAnnouncer != null)
 			{
 				this._accessibilityAnnouncer.Announce(text, false);
+			}
+			if (reconnectTarget != null)
+			{
+				this._audioOutputLostName = null;
+				this.ReconnectAudioOutput(reconnectTarget);
 			}
 		}
 
@@ -395,6 +425,7 @@ namespace SDRSharp
 					if (isOutput && this.DeviceNameIsCurrentOutput(oldPair.Value))
 					{
 						currentOutputLost = true;
+						this._audioOutputLostName = oldPair.Value;
 					}
 				}
 			}
@@ -403,6 +434,11 @@ namespace SDRSharp
 				if (!before.ContainsKey(newPair.Key))
 				{
 					arrived.Add(newPair.Value);
+					if (isOutput && !string.IsNullOrEmpty(this._audioOutputLostName)
+						&& MainForm.DeviceNameMatches(newPair.Value, this._audioOutputLostName))
+					{
+						this._audioReconnectTarget = newPair.Value;
+					}
 				}
 			}
 			if (gone.Count > 0)
@@ -441,6 +477,196 @@ namespace SDRSharp
 			return string.Compare(current, removed, StringComparison.OrdinalIgnoreCase) == 0
 				|| current.IndexOf(removed, StringComparison.OrdinalIgnoreCase) >= 0
 				|| removed.IndexOf(current, StringComparison.OrdinalIgnoreCase) >= 0;
+		}
+
+		/// <summary>两个名字是否指同一个设备：完全相等或互相包含都算，与上面同一套宽松口径。</summary>
+		private static bool DeviceNameMatches(string left, string right)
+		{
+			if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right))
+			{
+				return false;
+			}
+			string a = left.Trim();
+			string b = right.Trim();
+			if (a.Length == 0 || b.Length == 0)
+			{
+				return false;
+			}
+			return string.Compare(a, b, StringComparison.OrdinalIgnoreCase) == 0
+				|| a.IndexOf(b, StringComparison.OrdinalIgnoreCase) >= 0
+				|| b.IndexOf(a, StringComparison.OrdinalIgnoreCase) >= 0;
+		}
+
+		/// <summary>
+		/// 失效的输出设备插回来后，把它重新选上并重启接收。
+		/// 进来之前已经播过"正在重新连接"，这里只补结果，不再复述过程。
+		/// 三级降级：新枚举里按名字找 -> 旧下拉框里按名字找 -> 默认设备，全失败才报错。
+		/// 为什么要有第二级：PortAudio 的设备表是初始化时建的快照，插拔后
+		/// Pa_GetDeviceCount 未必反映新状态；而旧对象的端口索引在插座不变时往往仍然有效。
+		/// </summary>
+		private void ReconnectAudioOutput(string targetName)
+		{
+			this._audioReconnecting = true;
+			bool wasPlaying = this._streamControl != null && this._streamControl.IsPlaying;
+			try
+			{
+				this.DeviceLog("DEVICE reconnect try name=" + targetName + " playing=" + (wasPlaying ? "1" : "0"));
+				AudioDevice chosen = this.ResolveOutputDeviceForReconnect(targetName);
+				if (chosen == null)
+				{
+					this.DeviceLog("DEVICE reconnect fail reason=no-device");
+					this.SpeakDeviceReconnect("音频输出重连失败，没有可用设备");
+					return;
+				}
+				// 已经停着就不必重启：把设备选好，等用户自己按 Ctrl 加 Shift 加空格。
+				if (wasPlaying)
+				{
+					this.StopRadio();
+					this.StartRadio();
+					if (this._streamControl == null || !this._streamControl.IsPlaying)
+					{
+						this.DeviceLog("DEVICE reconnect fail reason=start-failed name=" + chosen.Name);
+						this.SpeakDeviceReconnect("音频输出重连失败，" + chosen.Name + " 打不开，请按 Ctrl 加 Shift 加空格 停止后手动选择设备");
+						return;
+					}
+				}
+				this.DeviceLog("DEVICE reconnect ok name=" + chosen.Name + " index=" + chosen.Index
+					+ " restarted=" + (wasPlaying ? "1" : "0"));
+				this.SpeakDeviceReconnect(wasPlaying
+					? "已重新连接音频输出，" + chosen.Name
+					: "音频输出已切回，" + chosen.Name);
+			}
+			catch (Exception ex)
+			{
+				this.DeviceLog("DEVICE reconnect fail reason=" + ex.GetType().Name);
+				this.SpeakDeviceReconnect("音频输出重连失败，" + ex.Message + "，请按 Ctrl 加 Shift 加空格 停止后手动选择设备");
+			}
+			finally
+			{
+				this._audioReconnecting = false;
+			}
+		}
+
+		/// <summary>三级降级地找出该用哪个输出设备。</summary>
+		private AudioDevice ResolveOutputDeviceForReconnect(string targetName)
+		{
+			List<AudioDevice> fresh = null;
+			try
+			{
+				fresh = AudioDevice.GetDevices(DeviceDirection.Output);
+			}
+			catch (Exception)
+			{
+				fresh = null;
+			}
+			AudioDevice matched = MainForm.FindDeviceByName(fresh, targetName);
+			if (matched != null)
+			{
+				this.RebuildOutputDeviceList(fresh, matched);
+				this.DeviceLog("DEVICE reconnect note=fresh-table-hit index=" + matched.Index);
+				return matched;
+			}
+			AudioDevice old = this.FindDeviceInCurrentList(targetName);
+			if (old != null)
+			{
+				this.DeviceLog("DEVICE reconnect note=stale-table, reuse old index=" + old.Index);
+				this.outputDeviceComboBox.SelectedItem = old;
+				return old;
+			}
+			AudioDevice fallback = MainForm.FindDefaultDevice(fresh);
+			if (fallback != null)
+			{
+				this.DeviceLog("DEVICE reconnect note=fallback-to-default name=" + fallback.Name);
+				this.RebuildOutputDeviceList(fresh, fallback);
+				return fallback;
+			}
+			return null;
+		}
+
+		/// <summary>在当前下拉框里按名字找已有项。</summary>
+		private AudioDevice FindDeviceInCurrentList(string name)
+		{
+			if (this.outputDeviceComboBox == null)
+			{
+				return null;
+			}
+			foreach (object item in this.outputDeviceComboBox.Items)
+			{
+				AudioDevice device = item as AudioDevice;
+				if (device != null && MainForm.DeviceNameMatches(device.Name, name))
+				{
+					return device;
+				}
+			}
+			return null;
+		}
+
+		/// <summary>
+		/// 用新枚举结果重建下拉框并选中 selected。
+		/// 只在"新表里确实找到了目标"时调用：找不到就重建，会把还能用的旧对象从列表里抹掉。
+		/// </summary>
+		private void RebuildOutputDeviceList(List<AudioDevice> devices, AudioDevice selected)
+		{
+			if (devices == null || devices.Count == 0 || this.outputDeviceComboBox == null)
+			{
+				return;
+			}
+			this.outputDeviceComboBox.BeginUpdate();
+			try
+			{
+				this.outputDeviceComboBox.Items.Clear();
+				for (int i = 0; i < devices.Count; i++)
+				{
+					this.outputDeviceComboBox.Items.Add(devices[i]);
+				}
+			}
+			finally
+			{
+				this.outputDeviceComboBox.EndUpdate();
+			}
+			this.outputDeviceComboBox.SelectedItem = selected;
+		}
+
+		private static AudioDevice FindDeviceByName(List<AudioDevice> devices, string name)
+		{
+			if (devices == null || string.IsNullOrEmpty(name))
+			{
+				return null;
+			}
+			for (int i = 0; i < devices.Count; i++)
+			{
+				if (MainForm.DeviceNameMatches(devices[i].Name, name))
+				{
+					return devices[i];
+				}
+			}
+			return null;
+		}
+
+		private static AudioDevice FindDefaultDevice(List<AudioDevice> devices)
+		{
+			if (devices == null)
+			{
+				return null;
+			}
+			for (int i = 0; i < devices.Count; i++)
+			{
+				if (devices[i].IsDefault)
+				{
+					return devices[i];
+				}
+			}
+			return null;
+		}
+
+		/// <summary>重连结果的播报。用排队通道：这不是用户刚按的键，不该打断他正在听的内容。</summary>
+		private void SpeakDeviceReconnect(string text)
+		{
+			this.DeviceLog(text);
+			if (this._accessibilityAnnouncer != null)
+			{
+				this._accessibilityAnnouncer.Announce(text, false);
+			}
 		}
 
 		/// <summary>刚插拔过设备吗？用来把"接收已停"说得更具体，而不是笼统一句"没有数据"。</summary>
