@@ -3752,6 +3752,60 @@ namespace SDRSharp
 					this._owner.ToggleSignalList();
 					return true;
 				}
+				// F5 统一在这里进：瀑布区那个 F5 是“刷新快照”，必须留给它，
+				// 所以排除瀑布激活的情况；其余三个读屏区（频谱、信号列表、收藏列表）
+				// 都不把 F5 当自己的键，谁激活都直接切到收藏列表，不用先退出再按。
+				if (key == Keys.F5 && !ctrl && !shift && !alt && !this._owner._waterfallReaderActive)
+				{
+					this._owner.ToggleFavoriteList();
+					return true;
+				}
+				// 收藏列表：和信号列表同一层软焦点，要排在两个读屏区之前判断，
+				// 因为读屏区激活时方向键归它们，晚一步收藏列表就拿不到上下键了。
+				if (this._owner._favoriteListActive)
+				{
+					bool favoriteListHandled = true;
+					switch (key)
+					{
+						case Keys.Up:
+							this._owner.MoveFavoriteListCursor(-1);
+							break;
+						case Keys.Down:
+							this._owner.MoveFavoriteListCursor(1);
+							break;
+						case Keys.Home:
+							this._owner.JumpFavoriteListEdge(false);
+							break;
+						case Keys.End:
+							this._owner.JumpFavoriteListEdge(true);
+							break;
+						case Keys.Space:
+						case Keys.Enter:
+							this._owner.TuneToFavoriteListCursor();
+							break;
+						case Keys.Delete:
+							if (ctrl || shift || alt)
+							{
+								favoriteListHandled = false;
+							}
+							else
+							{
+								this._owner.RemoveFavoriteListCursor();
+							}
+							break;
+						case Keys.Escape:
+							this._owner.ExitFavoriteList();
+							break;
+						case Keys.Tab:
+							this._owner.ExitFavoriteList(false);
+							favoriteListHandled = false;
+							break;
+						default:
+							favoriteListHandled = false;
+							break;
+					}
+					return favoriteListHandled;
+				}
 				if (this._owner._signalListActive)
 				{
 					bool signalListHandled = true;
@@ -4169,6 +4223,14 @@ namespace SDRSharp
 					case Keys.F12:
 						this.AdjustAgcSlopeForKeyboard(-1, false);
 						return true;
+					// 滤波器阶数：T 在左取增、Y 在右取减，和频率、带宽的方向约定一致。
+					// 量程 10 到 9999，粗调一次一百阶，精调一次十阶（见 Shift 组）。
+					case Keys.T:
+						this.AdjustFilterOrderForKeyboard(1, false);
+						return true;
+					case Keys.Y:
+						this.AdjustFilterOrderForKeyboard(-1, false);
+						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
 						return true;
@@ -4283,6 +4345,16 @@ namespace SDRSharp
 					// 这里没有 r 的其他用途，Ctrl 加 Shift 加 R 则留给切 RAW 解调。
 					case Keys.R:
 						this.OpenRecordingFolderForKeyboard();
+						return true;
+					case Keys.T:
+						this.AdjustFilterOrderForKeyboard(1, true);
+						return true;
+					case Keys.Y:
+						this.AdjustFilterOrderForKeyboard(-1, true);
+						return true;
+					// 设置快照：E 取 Export，和 Ctrl+Shift+E 导出信号列表同一个字母，一个存列表、一个存参数。
+					case Keys.E:
+						this.ExportSettingsForKeyboard();
 						return true;
 				}
 				return false;
@@ -5664,6 +5736,7 @@ namespace SDRSharp
 						this._accessibilityAnnouncer.Diag("FAVORITE ADD freq=" + frequency + " mode=" + mode + " result=existed count=" + this._favoriteStations.Count);
 					}
 					this._accessibilityAnnouncer.Announce(shown + " 已在收藏中，共 " + this._favoriteStations.Count + " 个", false);
+					this.SyncFavoriteListCursorForFrequency(frequency);
 					return;
 				}
 				MainForm.FavoriteStation updated = default(MainForm.FavoriteStation);
@@ -5678,6 +5751,7 @@ namespace SDRSharp
 					this._accessibilityAnnouncer.Diag("FAVORITE ADD freq=" + frequency + " mode=" + mode + " result=updated from=" + (old.HasMode ? old.Mode.ToString() : "none") + " count=" + this._favoriteStations.Count);
 				}
 				this._accessibilityAnnouncer.Announce("已更新收藏 " + shown + "，" + modeName + "，设置已一并保存，共 " + this._favoriteStations.Count + " 个", false);
+				this.SyncFavoriteListCursorForFrequency(frequency);
 				return;
 			}
 			MainForm.FavoriteStation station = default(MainForm.FavoriteStation);
@@ -5693,6 +5767,7 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Diag("FAVORITE ADD freq=" + frequency + " mode=" + mode + " state=" + MainForm.FormatFavoriteState(state) + " result=added count=" + this._favoriteStations.Count);
 			}
 			this._accessibilityAnnouncer.Announce("已收藏 " + shown + "，" + summary + "，设置已一并保存，共 " + this._favoriteStations.Count + " 个", false);
+			this.SyncFavoriteListCursorForFrequency(frequency);
 		}
 
 		/// <summary>
@@ -5722,6 +5797,7 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Diag("FAVORITE REMOVE freq=" + frequency + " result=removed count=" + this._favoriteStations.Count);
 			}
 			this._accessibilityAnnouncer.Announce("已删除收藏 " + shown + "，剩余 " + this._favoriteStations.Count + " 个", false);
+			this.SyncFavoriteListCursorForFrequency(frequency);
 		}
 
 		/// <summary>
@@ -5772,7 +5848,21 @@ namespace SDRSharp
 					index = count - 1;
 				}
 			}
+			this.TuneToFavoriteStation(index, count, (direction > 0) ? "1" : "-1");
+		}
+
+		/// <summary>
+		/// 跳到第 index 条收藏：落频率、切模式、补波段归属、套设置快照、再落一次频率。
+		/// 从逗号句号那边抽出来，是因为收藏列表要按光标位置精确调谐，
+		/// 而逗号句号是「找下一个比当前大的」。落地顺序只能有一份，
+		/// 两处各写一遍迟早会分叉，出现「逐条跳过去和列表里空格调过去听感不一样」。
+		/// diagDir 只进诊断日志：1 和 -1 来自逗号句号，list 来自收藏列表，
+		/// 事后翻日志能一眼看出这次跳转是谁触发的。
+		/// </summary>
+		private void TuneToFavoriteStation(int index, int count, string diagDir)
+		{
 			MainForm.FavoriteStation station = this._favoriteStations[index];
+			long current = this.Frequency;
 			long target = station.Frequency;
 			DetectorType modeBeforeJump = this._vfo.DetectorType;
 			int bandBeforeJump = this._activeBandIndex;
@@ -5876,7 +5966,7 @@ namespace SDRSharp
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("FAVORITE JUMP dir=" + direction + " from=" + current + " target=" + target + " actual=" + actual + " storedMode=" + (station.HasMode ? station.Mode.ToString() : "none") + " mode=" + actualMode + " modeChanged=" + (modeChanged ? "1" : "0") + " state=" + (stateRestored ? "restored" : "none") + " bandwidth=" + this.FilterBandwidth + " squelch=" + this.SquelchThreshold + "/" + (this.SquelchEnabled ? "1" : "0") + " index=" + (index + 1) + "/" + count + " band=" + this._activeBandIndex + " bandChanged=" + (bandChanged ? "1" : "0"));
+				this._accessibilityAnnouncer.Diag("FAVORITE JUMP dir=" + diagDir + " from=" + current + " target=" + target + " actual=" + actual + " storedMode=" + (station.HasMode ? station.Mode.ToString() : "none") + " mode=" + actualMode + " modeChanged=" + (modeChanged ? "1" : "0") + " state=" + (stateRestored ? "restored" : "none") + " bandwidth=" + this.FilterBandwidth + " squelch=" + this.SquelchThreshold + "/" + (this.SquelchEnabled ? "1" : "0") + " index=" + (index + 1) + "/" + count + " band=" + this._activeBandIndex + " bandChanged=" + (bandChanged ? "1" : "0"));
 			}
 			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
 		}
@@ -6128,6 +6218,10 @@ namespace SDRSharp
 			{
 				this.ExitSignalList(false);
 			}
+			if (this._favoriteListActive)
+			{
+				this.ExitFavoriteList(false);
+			}
 			this._spectrumReaderActive = true;
 			long center = this.spectrumAnalyzer.DisplayCenterFrequency;
 			if (center <= 0L)
@@ -6183,6 +6277,10 @@ namespace SDRSharp
 			if (this._signalListActive)
 			{
 				this.ExitSignalList(false);
+			}
+			if (this._favoriteListActive)
+			{
+				this.ExitFavoriteList(false);
 			}
 			this._waterfallSnapshot = snapshot;
 			this._waterfallReaderActive = true;
@@ -7265,15 +7363,22 @@ namespace SDRSharp
 				text += "空格把电台调到光标所在频率，Ctrl 加 P 列出当前范围的信号，Escape 退出。";
 				text += "按 Tab 离开时也会自动退出频谱区，其他界面保持原有操作。";
 			}
+			else if (this._favoriteListActive)
+			{
+				text = "收藏列表快捷键。上下键逐条浏览收藏，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条。";
+				text += "F1 听这段帮助，Escape 退出；按 Tab 离开时也会自动退出收藏列表。";
+			}
 			else
 			{
 				text = "快捷键。F1 听这段帮助，F2 汇报当前设置，F6 进入或退出频谱区，F7 进入或退出瀑布区。";
 				text += "进入对应区域后可按 F1 听该区域的详细操作。";
 			}
 			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。";
+			text += "F5 打开或关闭收藏列表：上下键浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，Escape 退出。";
 			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，Escape 退出。";
 			text += "F9 扫描当前波段内的全部频率，Ctrl 加 F9 是循环扫描，Escape 停止或者让位；扫描结果会进入信号列表。";
 			text += "Ctrl 加 Shift 加 E 把信号列表存成文本文件，放在程序目录的信号列表文件夹里，扫描结果离开列表或退出程序都还在；文件名带时分秒，每按一次新增一个文件。";
+			text += "Shift 加 E 把当前全部设置存成一份文本快照，放在程序目录的设置快照文件夹里。想改参数又怕改乱，先按一下存个底，改坏了照着文件一条条调回去。";
 			text += "全局频率快捷键：Ctrl 加 Shift 加上下键调谐频率，Ctrl 加 Shift 加左右键调整频率步进。";
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
@@ -7285,6 +7390,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
 			text += "自动增益参数：Ctrl 加 Shift 加 F6 增大阈值，加 F7 减小阈值，每次五；加 F8 增大衰减时间，加 F9 减小衰减时间，每次五十毫秒；加 F11 增大斜率，加 F12 减小斜率，每次一。要更细就按 Shift 加同一个键：阈值每次一，衰减每次十毫秒。";
 			text += "自动增益阈值念出来的数只是界面刻度，减六十才是真正的判定门限，单位是分贝满刻度。";
+			text += "滤波器阶数：Ctrl 加 Shift 加 T 增大，加 Y 减小，每次一百阶；要更细就按 Shift 加同一个键，每次十阶。阶数越大滤波越陡，也越费处理器。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";

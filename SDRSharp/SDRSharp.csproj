@@ -126,6 +126,9 @@
     <Compile Include="SDRSharp\MainForm.A11yExport.cs" />
     <Compile Include="SDRSharp\MainForm.A11yRecorder.cs" />
     <Compile Include="SDRSharp\MainForm.A11yStorage.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yFavorites.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yFilter.cs" />
+    <Compile Include="SDRSharp\MainForm.A11ySnapshot.cs" />
     <Compile Include="SDRSharp\SharpControlProxy.cs" />
   </ItemGroup>
   <ItemGroup>

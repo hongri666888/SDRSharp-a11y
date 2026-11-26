@@ -90,6 +90,10 @@ namespace SDRSharp
 			{
 				this.ExitWaterfallReader(false);
 			}
+			if (this._favoriteListActive)
+			{
+				this.ExitFavoriteList(false);
+			}
 			if (!this.RefreshSignalList())
 			{
 				return;
