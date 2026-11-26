@@ -240,8 +240,18 @@ namespace SDRSharp
 		private const int DbtDeviceRemoveComplete = 0x8004;
 		private const int DbtConfigChanged = 0x0018;
 
-		/// <summary>收到消息后等一会儿再枚举：一次插拔常连发好几条，合并成一次，顺带躲开设备还没就绪的空窗。</summary>
-		private const int DeviceCheckDelayMs = 600;
+		/// <summary>
+		/// 收到消息后等一会儿再枚举：一次插拔常连发好几条，合并成一次，顺带躲开设备还没就绪的空窗。
+		/// 取 350 而不是 600：去抖窗口越长，"拔掉又插回"越容易被并成一次"什么都没变"的检查，
+		/// 用户那一下拔插就白做了。慢设备在窗口里还没注册完的情况由补查兜住。
+		/// </summary>
+		private const int DeviceCheckDelayMs = 350;
+
+		/// <summary>
+		/// 有变化之后补查一次：USB 声卡从"插上"到"端点激活"有时差，
+		/// 第一次枚举可能只看到半边。补查没有变化就自然结束，不会循环。
+		/// </summary>
+		private const int DeviceConfirmDelayMs = 1200;
 
 		/// <summary>判定"接收停了"是不是刚插拔过设备引起的，窗口取 5 秒。</summary>
 		private const int DeviceChangeWindowMs = 5000;
@@ -269,6 +279,18 @@ namespace SDRSharp
 		/// <summary>自动重连开关。关掉后只播报不动作，留给用户自己按快捷键。</summary>
 		private bool _autoReconnectAudio;
 
+		/// <summary>设备表刷新开关。真机上若某个驱动对重入 PortAudio 敏感，可以关掉，退化成只播报。</summary>
+		private bool _autoRefreshAudioDevices;
+
+		/// <summary>插拔发生在正在接收时：设备表不能动，记下来，等用户停止接收再补。</summary>
+		private bool _deviceTableRefreshPending;
+
+		/// <summary>重入 PortAudio 失败过。失败后再试只会把下一次停止也拖下水，直接停手。</summary>
+		private bool _deviceTableRefreshBroken;
+
+		/// <summary>刷新次数，只用于日志对齐。</summary>
+		private int _deviceRefreshCount;
+
 		/// <summary>
 		/// 构造函数里只读一个配置，不枚举：枚举留到第一拍定时器，
 		/// 那时播报器已经就绪，日志能落地，也不占启动时间。
@@ -278,9 +300,10 @@ namespace SDRSharp
 			// 默认开：全部代价只是"插拔时枚举一次"，不插拔就一分钱不花，不会越用越慢。
 			this._deviceWatcherEnabled = Utils.GetBooleanSetting("A11y.AnnounceDeviceChanges", true);
 			this._autoReconnectAudio = Utils.GetBooleanSetting("A11y.AutoReconnectAudio", true);
+			this._autoRefreshAudioDevices = Utils.GetBooleanSetting("A11y.RefreshAudioDevices", true);
 		}
 
-		/// <summary>由 MainForm.WndProc 调用：只登记"有变动"，枚举留到 600 毫秒后做一次。</summary>
+		/// <summary>由 MainForm.WndProc 调用：只登记"有变动"，枚举留到几百毫秒后做一次（见 DeviceCheckDelayMs）。</summary>
 		private void HandleDeviceChangeMessage(ref Message m)
 		{
 			if (!this._deviceWatcherEnabled || m.Msg != WmDeviceChange)
@@ -365,12 +388,10 @@ namespace SDRSharp
 			}
 
 			List<string> clauses = new List<string>();
-			bool currentOutputLost = false;
-			if (this.CollectDeviceChanges(this._deviceRenderSnapshot, render, "音频输出设备", clauses, true))
-			{
-				currentOutputLost = true;
-			}
-			this.CollectDeviceChanges(this._deviceCaptureSnapshot, capture, "音频输入设备", clauses, false);
+			int arrivedOutput;
+			int arrivedInput;
+			bool currentOutputLost = this.CollectDeviceChanges(this._deviceRenderSnapshot, render, "音频输出设备", clauses, true, out arrivedOutput);
+			this.CollectDeviceChanges(this._deviceCaptureSnapshot, capture, "音频输入设备", clauses, false, out arrivedInput);
 			this._deviceRenderSnapshot = render;
 			this._deviceCaptureSnapshot = capture;
 
@@ -380,9 +401,44 @@ namespace SDRSharp
 				this.DeviceLog("DEVICE nodes changed, no audio endpoint change");
 				return;
 			}
+			// 设备表本身也要跟着换：PortAudio 只在初始化时抄一份设备表，
+			// 不重新初始化，插进来的设备永远不会出现在下拉框里，用户根本选不到。
+			bool refreshed = false;
+			string switchedOutput = null;
+			if (this._autoRefreshAudioDevices)
+			{
+				if (this.IsAudioIdle())
+				{
+					string outputBefore = this.SelectedDeviceName(this.outputDeviceComboBox);
+					refreshed = this.RefreshAudioDeviceTables(false);
+					string outputAfter = this.SelectedDeviceName(this.outputDeviceComboBox);
+					if (refreshed && !string.IsNullOrEmpty(outputBefore) && !string.IsNullOrEmpty(outputAfter)
+						&& !MainForm.DeviceNameMatches(outputBefore, outputAfter))
+					{
+						switchedOutput = outputAfter;
+					}
+				}
+				else
+				{
+					// 正在接收时不能重入 PortAudio：此时关流会连着音频一起断。
+					this._deviceTableRefreshPending = true;
+					if ((arrivedOutput + arrivedInput) > 0)
+					{
+						clauses.Add("新设备在停止接收后加入设备列表");
+					}
+				}
+			}
 			if (currentOutputLost)
 			{
-				clauses.Add("当前输出设备已失效，请在输出设备列表中选择其他设备，再停止后重新开始");
+				// 停着的时候刚才已经换表并自动选了默认设备：
+				// 这时再说"请选择其他设备"就和事实对不上了。
+				clauses.Add(switchedOutput != null
+					? "当前输出设备已失效，已自动切换到" + switchedOutput + "，停止后重新开始即可"
+					: "当前输出设备已失效，请在输出设备列表中选择其他设备，再停止后重新开始");
+			}
+			else if (switchedOutput != null)
+			{
+				clauses.Add("输出设备已改为" + switchedOutput);
 			}
 			// 失效的那个设备回来了：把"正在重连"并进同一句，用户不用为同一件事听两遍。
 			string reconnectTarget = null;
@@ -399,6 +455,9 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Announce(text, false);
 			}
+			// 补查一次：端点激活有时比事件晚，第一次枚举可能只看到半边。
+			this._deviceCheckPending = true;
+			this._deviceCheckDueTick = Environment.TickCount + DeviceConfirmDelayMs;
 			if (reconnectTarget != null)
 			{
 				this._audioOutputLostName = null;
@@ -408,8 +467,9 @@ namespace SDRSharp
 
 		/// <summary>比对一组设备的前后差异，把句子塞进 clauses；返回"当前输出设备是否被移除"。</summary>
 		private bool CollectDeviceChanges(Dictionary<string, string> before, Dictionary<string, string> after,
-			string label, List<string> clauses, bool isOutput)
+			string label, List<string> clauses, bool isOutput, out int arrivedCount)
 		{
+			arrivedCount = 0;
 			if (before == null || after == null)
 			{
 				return false;
@@ -441,6 +501,7 @@ namespace SDRSharp
 					}
 				}
 			}
+			arrivedCount = arrived.Count;
 			if (gone.Count > 0)
 			{
 				clauses.Add("已移除" + label + "，" + string.Join("、", gone.ToArray()));
@@ -511,17 +572,26 @@ namespace SDRSharp
 			try
 			{
 				this.DeviceLog("DEVICE reconnect try name=" + targetName + " playing=" + (wasPlaying ? "1" : "0"));
+				if (wasPlaying)
+				{
+					// 先停再换表：设备表只在没有流的时候能重入，
+					// 顺带把"旧表里按索引猜"的降级路换成真的新表。
+					this._deviceTableRefreshPending = false;
+					this.StopRadio();
+					this.RefreshAudioDeviceTables(false);
+				}
 				AudioDevice chosen = this.ResolveOutputDeviceForReconnect(targetName);
 				if (chosen == null)
 				{
 					this.DeviceLog("DEVICE reconnect fail reason=no-device");
-					this.SpeakDeviceReconnect("音频输出重连失败，没有可用设备");
+					this.SpeakDeviceReconnect(wasPlaying
+						? "音频输出重连失败，现在没有任何输出设备，接收已停止"
+						: "音频输出重连失败，没有可用设备");
 					return;
 				}
 				// 已经停着就不必重启：把设备选好，等用户自己按 Ctrl 加 Shift 加空格。
 				if (wasPlaying)
 				{
-					this.StopRadio();
 					this.StartRadio();
 					if (this._streamControl == null || !this._streamControl.IsPlaying)
 					{
@@ -669,6 +739,152 @@ namespace SDRSharp
 			}
 		}
 
+		/// <summary>当前是否没有任何音频流在跑：设备表只能在此时重入。</summary>
+		private bool IsAudioIdle()
+		{
+			return this._streamControl == null || !this._streamControl.IsPlaying;
+		}
+
+		private string SelectedDeviceName(ComboBox box)
+		{
+			if (box == null)
+			{
+				return null;
+			}
+			AudioDevice device = box.SelectedItem as AudioDevice;
+			return (device == null) ? null : device.Name;
+		}
+
+		/// <summary>
+		/// 把 PortAudio 的设备表整个换新，再按名字把两个下拉框重新填一遍。
+		/// 为什么必须重入：MME/DirectSound 的设备表是 Pa_Initialize 时抄下来的，
+		/// 之后 Pa_GetDeviceCount 一直读那份旧表，插拔出来的设备永远不出现。
+		/// 为什么只能在停止接收后做：Terminate 要求没有打开的流，播放中做会直接断音甚至崩。
+		/// </summary>
+		private bool RefreshAudioDeviceTables(bool announce)
+		{
+			if (this._deviceTableRefreshBroken || !this._autoRefreshAudioDevices)
+			{
+				return false;
+			}
+			if (!this.IsAudioIdle())
+			{
+				this._deviceTableRefreshPending = true;
+				return false;
+			}
+			int terminate = -1;
+			try
+			{
+				terminate = MainForm.PaTerminate();
+			}
+			catch (Exception ex)
+			{
+				this.DeviceLog("DEVICE table terminate exception=" + ex.GetType().Name);
+			}
+			// -10000 = paNotInitialized：本来就没初始化，直接往下走反而正好。
+			if (terminate != 0 && terminate != PaNotInitialized)
+			{
+				// 没能终止就别再初始化：两次初始化会把 PortAudio 弄成半开状态。
+				this.DeviceLog("DEVICE table terminate fail code=" + terminate);
+				this._deviceTableRefreshBroken = true;
+				return false;
+			}
+			int initialize = MainForm.PaInitialize();
+			if (initialize != 0)
+			{
+				initialize = MainForm.PaInitialize();
+			}
+			if (initialize != 0)
+			{
+				this.DeviceLog("DEVICE table init fail code=" + initialize);
+				this._deviceTableRefreshBroken = true;
+				this.SpeakDeviceReconnect("音频设备列表刷新失败，请重启程序后再插拔设备");
+				return false;
+			}
+			string oldOutput = this.SelectedDeviceName(this.outputDeviceComboBox);
+			string oldInput = this.SelectedDeviceName(this.inputDeviceComboBox);
+			bool outputOk = this.RefillDeviceComboBox(this.outputDeviceComboBox, DeviceDirection.Output, oldOutput);
+			bool inputOk = this.RefillDeviceComboBox(this.inputDeviceComboBox, DeviceDirection.Input, oldInput);
+			this._deviceRefreshCount++;
+			string newOutput = this.SelectedDeviceName(this.outputDeviceComboBox);
+			this.DeviceLog("DEVICE table refresh #" + this._deviceRefreshCount
+				+ " output=" + (outputOk ? "ok" : "fail") + " input=" + (inputOk ? "ok" : "fail")
+				+ " selected=" + (newOutput == null ? "?" : newOutput));
+			if (announce && this.outputDeviceComboBox != null && this.inputDeviceComboBox != null)
+			{
+				string message = "设备列表已更新，输出设备" + this.outputDeviceComboBox.Items.Count
+					+ "个，输入设备" + this.inputDeviceComboBox.Items.Count + "个";
+				if (!string.IsNullOrEmpty(newOutput))
+				{
+					message += "，当前输出" + newOutput;
+				}
+				this.SpeakDeviceReconnect(message);
+			}
+			return outputOk || inputOk;
+		}
+
+		/// <summary>用新表重填一个下拉框，尽量把用户原来选的那个留住。</summary>
+		private bool RefillDeviceComboBox(ComboBox box, DeviceDirection direction, string preferredName)
+		{
+			if (box == null)
+			{
+				return false;
+			}
+			List<AudioDevice> devices;
+			try
+			{
+				devices = AudioDevice.GetDevices(direction);
+			}
+			catch (Exception ex)
+			{
+				this.DeviceLog("DEVICE table enumerate exception=" + ex.GetType().Name);
+				return false;
+			}
+			if (devices == null || devices.Count == 0)
+			{
+				// 一个都枚举不到多半是驱动正在重启：保留旧列表，比清空成没有设备强。
+				return false;
+			}
+			AudioDevice selected = MainForm.FindDeviceByName(devices, preferredName);
+			if (selected == null)
+			{
+				selected = MainForm.FindDefaultDevice(devices);
+			}
+			if (selected == null)
+			{
+				selected = devices[0];
+			}
+			box.BeginUpdate();
+			try
+			{
+				box.Items.Clear();
+				for (int i = 0; i < devices.Count; i++)
+				{
+					box.Items.Add(devices[i]);
+				}
+			}
+			finally
+			{
+				box.EndUpdate();
+			}
+			box.SelectedItem = selected;
+			return true;
+		}
+
+		/// <summary>
+		/// 停止接收后把欠下的设备表刷新补上，并告诉用户列表里现在有什么。
+		/// 由 StopRadio 在流真正关掉之后调用一次。
+		/// </summary>
+		private void FlushPendingDeviceRefresh()
+		{
+			if (!this._deviceTableRefreshPending)
+			{
+				return;
+			}
+			this._deviceTableRefreshPending = false;
+			this.RefreshAudioDeviceTables(true);
+		}
+
 		/// <summary>刚插拔过设备吗？用来把"接收已停"说得更具体，而不是笼统一句"没有数据"。</summary>
 		private bool DeviceChangeHappenedAgo(int windowMs)
 		{
@@ -683,6 +899,17 @@ namespace SDRSharp
 		{
 			return (map == null) ? 0 : map.Count;
 		}
+
+		/// <summary>PaError.paNotInitialized：Pa_Terminate 在"本来就没初始化"时返回它，不算失败。</summary>
+		private const int PaNotInitialized = -10000;
+
+		// PortAudio 的初始化/反初始化。SDRSharp.Radio 里那份是 internal，
+		// 这里自己声明一份：DllImport 按模块名绑定，两处指的是同一个 PortAudio.dll，共享同一份状态。
+		[DllImport("portaudio", CallingConvention = CallingConvention.Cdecl, EntryPoint = "Pa_Initialize")]
+		private static extern int PaInitialize();
+
+		[DllImport("portaudio", CallingConvention = CallingConvention.Cdecl, EntryPoint = "Pa_Terminate")]
+		private static extern int PaTerminate();
 
 		private void DeviceLog(string message)
 		{

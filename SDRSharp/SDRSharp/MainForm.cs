@@ -10540,6 +10540,8 @@ namespace SDRSharp
 			while (this._fftIsRunning)
 			{
 			}
+			// 流已经全关掉，此时才允许重入 PortAudio 换设备表（见 MainForm.A11yDevices.cs）。
+			this.FlushPendingDeviceRefresh();
 			this.NotifyPropertyChanged("StopRadio");
 			GC.Collect();
 		}
