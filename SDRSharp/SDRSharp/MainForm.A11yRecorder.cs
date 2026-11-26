@@ -120,6 +120,7 @@ namespace SDRSharp
 					}
 				}
 			}
+			recorder.OutputGain = this.ResolveOutputGain();
 			this._hookManager.RegisterStreamHook(recorder, ProcessorType.FilteredAudioOutput);
 			this._audioRecorder = recorder;
 			this._recorderLastFolder = folder;
@@ -171,7 +172,9 @@ namespace SDRSharp
 				recorder.Dispose();
 			}
 			this.RecorderDiag("REC stop seconds=" + seconds.ToString("0.0", CultureInfo.InvariantCulture)
-				+ " saved=" + (savedPath == null ? "0" : "1") + " reason=" + (reason == null ? "manual" : reason));
+				+ " saved=" + (savedPath == null ? "0" : "1") + " reason=" + (reason == null ? "manual" : reason)
+				+ " peak=" + recorder.PeakSample.ToString(CultureInfo.InvariantCulture)
+				+ " gain=" + recorder.OutputGain.ToString("0.###", CultureInfo.InvariantCulture));
 			string duration = MainForm.FormatRecordingDuration(seconds);
 			if (string.IsNullOrEmpty(savedPath))
 			{
@@ -235,12 +238,39 @@ namespace SDRSharp
 					return;
 				}
 			}
+			// 音量随时会变，波段记忆也会自己改它；录音电平跟着走，
+			// 免得录到一半用户调了音量，同一个文件前后两段响度对不上。
+			recorder.OutputGain = this.ResolveOutputGain();
 			if (recorder.DroppedBlocks > 0 && !recorder.OverflowAnnounced)
 			{
 				recorder.OverflowAnnounced = true;
 				this.RecorderDiag("REC overflow dropped=" + recorder.DroppedBlocks);
 				this._accessibilityAnnouncer.AnnounceBackground("录音缓冲区溢出，刚才可能丢了一小段");
 			}
+		}
+
+		/// <summary>
+		/// 录音要补的那一级增益。SDR# 在把音频交给声卡之前会乘 10 的 audioGain 除以 10 次方，
+		/// 这台机器上 audioGain 是 50，等于十万倍；录音点在它上游，不补这一级就等于录静音。
+		/// unityGain 打开时程序自己不乘，录音也就不该乘。
+		/// </summary>
+		private float ResolveOutputGain()
+		{
+			StreamControl control = this._streamControl;
+			if (control == null || !control.ScaleOutput)
+			{
+				return 1f;
+			}
+			double gain = Math.Pow(10.0, control.AudioGain / 10.0);
+			if (double.IsNaN(gain) || double.IsInfinity(gain) || gain <= 0.0)
+			{
+				return 1f;
+			}
+			if (gain > 1000000.0)
+			{
+				gain = 1000000.0;
+			}
+			return (float)gain;
 		}
 
 		/// <summary>Shift+R：打开录音目录。第一次用的时候连目录一起建出来。</summary>
@@ -367,6 +397,11 @@ namespace SDRSharp
 
 		private double _sampleRate;
 		private double _maxSeconds;
+		// 输出增益（线性倍数）。SDR# 把音频交给声卡之前会乘 10 的 audioGain 除以 10 次方，
+		// 这台机器上是 50 分贝，也就是十万倍；录音点在那级增益上游，
+		// 不把这一级补回来，录下来的就是一条比听到的小 50 分贝的近乎静音的轨。
+		private float _outputGain = 1f;
+		private int _peakSample;
 		private bool _enabled;
 		private bool _stopRequested;
 		private bool _closed;
@@ -450,6 +485,19 @@ namespace SDRSharp
 			get { return this._sampleRate; }
 		}
 
+		/// <summary>录音电平倍数，由主窗口按当前输出增益喂进来。</summary>
+		public float OutputGain
+		{
+			get { return this._outputGain; }
+			set { this._outputGain = (value > 0f && !float.IsNaN(value) && !float.IsInfinity(value)) ? value : 1f; }
+		}
+
+		/// <summary>录到的最大样本绝对值，停止时写进日志，用来一眼看出是不是录成了静音。</summary>
+		public int PeakSample
+		{
+			get { return this._peakSample; }
+		}
+
 		public double MaxSeconds
 		{
 			get { return this._maxSeconds; }
@@ -497,9 +545,10 @@ namespace SDRSharp
 					this._pending = this._free[--this._freeCount];
 					this._pendingCount = 0;
 				}
+				float gain = this._outputGain;
 				for (int i = 0; i + 1 < length; i += 2)
 				{
-					float value = (buffer[i] + buffer[i + 1]) * 0.5f;
+					float value = (buffer[i] + buffer[i + 1]) * 0.5f * gain;
 					this._pending[this._pendingCount++] = A11yAudioRecorder.ToPcm16(value);
 					if (this._pendingCount >= BlockSamples)
 					{
@@ -597,11 +646,19 @@ namespace SDRSharp
 				count = bytes / 2;
 			}
 			// 小端：WAV 就是小端，而这台机器本来就是 x86，按字节拆不依赖 BitConverter 的平台差异。
+			int peak = this._peakSample;
 			for (int i = 0; i < count; i++)
 			{
-				this._byteBuffer[i * 2] = (byte)(data[i] & 0xFF);
-				this._byteBuffer[i * 2 + 1] = (byte)((data[i] >> 8) & 0xFF);
+				short sample = data[i];
+				int magnitude = (sample < 0) ? -sample : sample;
+				if (magnitude > peak)
+				{
+					peak = magnitude;
+				}
+				this._byteBuffer[i * 2] = (byte)(sample & 0xFF);
+				this._byteBuffer[i * 2 + 1] = (byte)((sample >> 8) & 0xFF);
 			}
+			this._peakSample = peak;
 			try
 			{
 				this._stream.Write(this._byteBuffer, 0, bytes);
