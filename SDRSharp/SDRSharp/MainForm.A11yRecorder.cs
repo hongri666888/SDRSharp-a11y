@@ -8,13 +8,15 @@ namespace SDRSharp
 {
 	public partial class MainForm
 	{
+		// A11yAudioRecorder 是独立类不是嵌套类，只能看到 internal 以上的成员，
+		// 所以下面两个采样率常量必须是 internal，private 会报 CS0122。
 		// 录音默认值。这些都可以在 SDRSharp.exe.Config 里改，不用重新编译。
 		private const int RecorderMaxMinutesDefault = 60;
 		private const int RecorderMinFreeMegabytes = 500;
 		private const int RecorderDiskCheckMs = 60000;
-		private const double RecorderSampleRateFallback = 48000.0;
+		internal const double RecorderSampleRateFallback = 48000.0;
 		// 文件固定写 44.1 千赫：回放端不必重采样，任何声卡都能直接播。
-		private const double RecorderOutputSampleRate = 44100.0;
+		internal const double RecorderOutputSampleRate = 44100.0;
 		// 每分钟约 5.5 兆（48 千赫、单声道、16 位），掉到 100 兆就停，
 		// 留出写头和改名的余量，也不至于把系统盘塞满。
 		private const int RecorderStopFreeMegabytes = 100;
