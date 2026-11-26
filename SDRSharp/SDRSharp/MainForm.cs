@@ -5115,10 +5115,12 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT VOLUME dir=" + direction + " from=" + current + " to=" + next + " min=" + minimum + " max=" + maximum);
 			}
-			// 顶到上限或静音端后继续按住，每条都即时播报会连成一串，这里压一层。
-			if (next == current)
+			// 到边界后继续按住，每条都即时播报会连成一串，这里压一层。闭锁键带上播报文本：
+			// 静音端到达时说的就是「已静音」，与持续撞底时一字不差，两条自动并成一条；
+			// 上限到达先说「音量六十」，撞墙时才补「已达最大」，两句都保留，信息不丢。
+			if (next == current || next >= maximum || next <= minimum)
 			{
-				if (this.SuppressRepeatedWallAnnouncement("volume:" + direction + ":" + next))
+				if (this.SuppressRepeatedWallAnnouncement("volume:" + direction + ":" + text))
 				{
 					return;
 				}
