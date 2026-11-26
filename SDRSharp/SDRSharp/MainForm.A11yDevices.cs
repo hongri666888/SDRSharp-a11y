@@ -253,6 +253,22 @@ namespace SDRSharp
 		/// </summary>
 		private const int DeviceConfirmDelayMs = 1200;
 
+		/// <summary>盯接收机（RTL-SDR 这类 USB 接收棒）的插拔：拔掉说一声，插回自动恢复接收。</summary>
+		private const int ReceiverProbeIntervalMs = 1000;
+
+		/// <summary>拔出后最多盯这么久：再久就不等了，用户自己决定怎么办。</summary>
+		private const int ReceiverProbeWindowMs = 180000;
+
+		/// <summary>插回后自动重启接收最多试几次。</summary>
+		private const int ReceiverRestoreMaxAttempts = 3;
+
+		private bool _receiverProbeActive;
+		private int _receiverProbeDueTick;
+		private int _receiverProbeDeadlineTick;
+		private bool _receiverDetached;
+		private bool _receiverProbeUnavailable;
+		private int _receiverRestoreAttempts;
+
 		/// <summary>判定"接收停了"是不是刚插拔过设备引起的，窗口取 5 秒。</summary>
 		private const int DeviceChangeWindowMs = 5000;
 
@@ -320,6 +336,9 @@ namespace SDRSharp
 			this._deviceLastChangeTick = Environment.TickCount;
 			this._deviceCheckPending = true;
 			this._deviceCheckDueTick = Environment.TickCount + DeviceCheckDelayMs;
+			// 接收棒不是音频端点，上面那套枚举永远看不到它；
+			// 这里另外盯一个可信信号：rtlsdr 自己的设备计数。
+			this.ArmReceiverProbe();
 		}
 
 		/// <summary>
@@ -332,6 +351,8 @@ namespace SDRSharp
 			{
 				return;
 			}
+			// 接收棒探针每拍都要跑，不能挂在下面那些"有待办才动"的分支后面。
+			this.ReceiverProbeTick();
 			if (!this._deviceBaselineReady)
 			{
 				this._deviceBaselineReady = true;
@@ -885,6 +906,160 @@ namespace SDRSharp
 			this.RefreshAudioDeviceTables(true);
 		}
 
+		/// <summary>
+		/// 当前信号源是不是 RTL-SDR：只有它能用 rtlsdr 的设备计数直接查在不在。
+		/// 其他前端（Airspy、SpyServer、网络收音机）没有通用探针，不装上去猜。
+		/// </summary>
+		private bool ReceiverProbeSupported()
+		{
+			if (this._receiverProbeUnavailable || this.iqSourceComboBox == null)
+			{
+				return false;
+			}
+			string name = this.iqSourceComboBox.SelectedItem as string;
+			return !string.IsNullOrEmpty(name)
+				&& name.IndexOf("RTL-SDR", StringComparison.OrdinalIgnoreCase) >= 0;
+		}
+
+		/// <summary>设备树一有动静就布防；已经在盯就不重复布。</summary>
+		private void ArmReceiverProbe()
+		{
+			if (!this.ReceiverProbeSupported())
+			{
+				return;
+			}
+			int now = Environment.TickCount;
+			if (!this._receiverProbeActive)
+			{
+				this.DeviceLog("DEVICE receiver probe arm source=" + (this.iqSourceComboBox.SelectedItem as string));
+			}
+			this._receiverProbeActive = true;
+			this._receiverProbeDueTick = now + ReceiverProbeIntervalMs;
+			if (!this._receiverDetached)
+			{
+				this._receiverProbeDeadlineTick = now + ReceiverProbeWindowMs;
+			}
+		}
+
+		private void ReceiverProbeTick()
+		{
+			if (!this._receiverProbeActive)
+			{
+				return;
+			}
+			int now = Environment.TickCount;
+			if (unchecked(now - this._receiverProbeDueTick) < 0)
+			{
+				return;
+			}
+			if (unchecked(now - this._receiverProbeDeadlineTick) > 0)
+			{
+				// 窗口到了：不再每秒枚一遍 USB，用户真要用时会自己按开始。
+				this._receiverProbeActive = false;
+				this.DeviceLog("DEVICE receiver probe timeout detached=" + (this._receiverDetached ? "1" : "0"));
+				return;
+			}
+			this._receiverProbeDueTick = now + ReceiverProbeIntervalMs;
+			int count = MainForm.ReadRtlDeviceCount();
+			if (count < 0)
+			{
+				// 没有 rtlsdr.dll 或调用失败：记一次就停，别每秒都去撞一遍。
+				this._receiverProbeUnavailable = true;
+				this._receiverProbeActive = false;
+				this.DeviceLog("DEVICE receiver probe unavailable");
+				return;
+			}
+			if (count == 0 && !this._receiverDetached)
+			{
+				this.ReceiverHandleDetached();
+				return;
+			}
+			if (count > 0 && this._receiverDetached)
+			{
+				this.ReceiverHandleRestored();
+				return;
+			}
+			// 接收棒还在：这次变动跟它无关（鼠标、U 盘之类），
+			// 立即收工，别拖着每秒枚一次 USB 到窗口结束。
+			this._receiverProbeActive = false;
+			this.DeviceLog("DEVICE receiver present count=" + count + " probe idle");
+		}
+
+		/// <summary>接收棒没了。不动流、不抢用户的操作，只告诉他发生了什么、接下来会怎样。</summary>
+		private void ReceiverHandleDetached()
+		{
+			this._receiverDetached = true;
+			this._receiverRestoreAttempts = 0;
+			this._receiverProbeDeadlineTick = Environment.TickCount + ReceiverProbeWindowMs;
+			bool playing = !this.IsAudioIdle();
+			this.DeviceLog("DEVICE receiver detached playing=" + (playing ? "1" : "0"));
+			this.SpeakDeviceReconnect(playing
+				? "接收机已断开，信号会中断，插回后会自动恢复"
+				: "接收机已断开，插回后即可继续使用");
+		}
+
+		/// <summary>接收棒回来了。原本在接收就自动停+开一次，把前端重新打开。</summary>
+		private void ReceiverHandleRestored()
+		{
+			bool playing = !this.IsAudioIdle();
+			this.DeviceLog("DEVICE receiver restored playing=" + (playing ? "1" : "0")
+				+ " attempt=" + (this._receiverRestoreAttempts + 1));
+			if (!playing)
+			{
+				this._receiverDetached = false;
+				this._receiverProbeActive = false;
+				this.SpeakDeviceReconnect("接收机已重新接入，按 Ctrl 加 Shift 加空格 开始接收");
+				return;
+			}
+			this._receiverRestoreAttempts++;
+			if (this._receiverRestoreAttempts > ReceiverRestoreMaxAttempts)
+			{
+				this._receiverDetached = false;
+				this._receiverProbeActive = false;
+				this.SpeakDeviceReconnect("接收机已接入，但自动恢复没成功，请按 Ctrl 加 Shift 加空格 停止后重新开始");
+				return;
+			}
+			if (this._receiverRestoreAttempts == 1)
+			{
+				this.SpeakDeviceReconnect("接收机已重新接入，正在恢复接收");
+			}
+			try
+			{
+				this.StopRadio();
+				this.StartRadio();
+			}
+			catch (Exception ex)
+			{
+				this.DeviceLog("DEVICE receiver restore exception=" + ex.GetType().Name);
+			}
+			bool restored = this._streamControl != null && this._streamControl.IsPlaying;
+			this.DeviceLog("DEVICE receiver restore result playing=" + (restored ? "1" : "0")
+				+ " attempt=" + this._receiverRestoreAttempts);
+			if (restored)
+			{
+				this._receiverDetached = false;
+				this._receiverProbeActive = false;
+				this.SpeakDeviceReconnect("接收已恢复");
+			}
+		}
+
+		/// <summary>
+		/// 问 rtlsdr 自己"现在有几个设备"。拔掉就是 0，不依赖任何上层状态。
+		/// 读不到（没安装/调用失败）返回 -1，让调用方停手而不是误判成"拔了"。
+		/// </summary>
+		private static int ReadRtlDeviceCount()
+		{
+			try
+			{
+				int count = MainForm.RtlDeviceCount();
+				return (count < 0) ? -1 : count;
+			}
+			catch (Exception)
+			{
+				return -1;
+			}
+		}
+
 		/// <summary>刚插拔过设备吗？用来把"接收已停"说得更具体，而不是笼统一句"没有数据"。</summary>
 		private bool DeviceChangeHappenedAgo(int windowMs)
 		{
@@ -910,6 +1085,10 @@ namespace SDRSharp
 
 		[DllImport("portaudio", CallingConvention = CallingConvention.Cdecl, EntryPoint = "Pa_Terminate")]
 		private static extern int PaTerminate();
+
+		// RTL-SDR 的设备计数。插拔后这个数会真变，不像音频端点那样可能被驱动混淆。
+		[DllImport("rtlsdr", CallingConvention = CallingConvention.Cdecl, EntryPoint = "rtlsdr_get_device_count")]
+		private static extern int RtlDeviceCount();
 
 		private void DeviceLog(string message)
 		{
