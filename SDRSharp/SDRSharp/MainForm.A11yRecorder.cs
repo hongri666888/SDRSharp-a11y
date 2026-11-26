@@ -189,7 +189,7 @@ namespace SDRSharp
 			{
 				folder = null;
 			}
-			string where = this.OnceHint("recording-path", string.IsNullOrEmpty(folder) ? string.Empty : "，文件在 " + folder + " 里，按 Ctrl 加 Shift 加 R 打开");
+			string where = this.OnceHint("recording-path", string.IsNullOrEmpty(folder) ? string.Empty : "，文件在 " + folder + " 里，按 Ctrl 加 Shift 加 O 打开");
 			this._accessibilityAnnouncer.Announce(
 				(reason == null ? string.Empty : reason + "，") + "录音已停止，时长 " + duration + "，文件已保存" + where, false);
 		}
@@ -243,7 +243,7 @@ namespace SDRSharp
 			}
 		}
 
-		/// <summary>Ctrl+Shift+R：打开录音目录。第一次用的时候连目录一起建出来。</summary>
+		/// <summary>Ctrl+Shift+O：打开录音目录。第一次用的时候连目录一起建出来。</summary>
 		private void OpenRecordingFolderForKeyboard()
 		{
 			// 优先开"刚才实际用的那个目录"：程序目录写不进时录音退到了"我的音乐"，
