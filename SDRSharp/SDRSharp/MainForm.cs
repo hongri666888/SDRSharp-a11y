@@ -5245,6 +5245,21 @@ namespace SDRSharp
 			else
 			{
 				text = "静噪阈值 " + next;
+				// AM 的阈值本来就是一格一分贝的线性刻度，只是整体平移了 150：
+				// 0 对应负 150 分贝，100 对应负 50 分贝。念出等效分贝，才能和频谱上的底噪读数对上。
+				// 窄带调频走的是另一套对数映射，没有等效分贝，第一次改阈值时提示一次就够。
+				if (this._vfo != null && this._vfo.DetectorType == DetectorType.AM)
+				{
+					text += "，约" + MainForm.FormatDecibels(next - 150);
+				}
+				else if (this._vfo != null && this._vfo.DetectorType == DetectorType.NFM)
+				{
+					string fmHint = this.OnceHint("squelch-fm-scale", "。窄带调频的阈值不是分贝刻度，数值越大门限越高");
+					if (fmHint != null)
+					{
+						text += fmHint;
+					}
+				}
 			}
 			// 撞墙那句原本只报「已达最大」，静噪关着的时候会漏掉「未开启」，
 			// 用户会以为静噪正卡在 100 生效。改成三句都补一次状态。
@@ -7211,8 +7226,10 @@ namespace SDRSharp
 			text += "上面这些也都能精调：按住 Shift 加上下键，频率一次走当前步进的十分之一；加 Home 或 End，带宽一次约变百分之一。射频增益按设备档位走，没有更细的台阶。";
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五；要更细就按 Shift 加 F1 或 F2，每次一。";
+			text += "AM 模式下的静噪阈值可以换算成分贝：把这个数减一百五十，零就是负一百五十，一百就是负五十。NFM 是另一套刻度，只能比大小。";
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
 			text += "自动增益参数：Ctrl 加 Shift 加 F6 增大阈值，加 F7 减小阈值，每次五；加 F8 增大衰减时间，加 F9 减小衰减时间，每次五十毫秒；加 F11 增大斜率，加 F12 减小斜率，每次一。要更细就按 Shift 加同一个键：阈值每次一，衰减每次十毫秒。";
+			text += "自动增益阈值念出来的数只是界面刻度，减六十才是真正的判定门限，单位是分贝满刻度。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";

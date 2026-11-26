@@ -25,6 +25,12 @@ namespace SDRSharp
 		/// </summary>
 		private const int AgcThresholdFineStepDb = 1;
 		private const int AgcDecayFineStepMs = 10;
+		/// <summary>
+		/// 阈值刻度到分贝满刻度的固定偏移。判定式是 log10(|采样| × 1000) 大于阈值除以 20，
+		/// 换算回来就是「分贝满刻度 大于 阈值 减 60」，与压缩区增益公式无关——
+		/// 所以界面上从负 160 调到负 40，听感几乎不动。这里只把真实门限念出来，刻度一格不改。
+		/// </summary>
+		private const int AgcThresholdOffsetDb = -60;
 
 		/// <summary>
 		/// 撞墙播报的最小间隔。按住键时 Windows 以 30 毫秒一次重复触发，
@@ -40,20 +46,20 @@ namespace SDRSharp
 		{
 			this.AdjustAgcParameterForKeyboard(this.agcThresholdNumericUpDown, direction,
 				fine ? MainForm.AgcThresholdFineStepDb : MainForm.AgcThresholdStepDb,
-				"自动增益阈值", "threshold", string.Empty, true);
+				"自动增益阈值", "threshold", string.Empty, true, MainForm.AgcThresholdOffsetDb);
 		}
 
 		private void AdjustAgcDecayForKeyboard(int direction, bool fine)
 		{
 			this.AdjustAgcParameterForKeyboard(this.agcDecayNumericUpDown, direction,
 				fine ? MainForm.AgcDecayFineStepMs : MainForm.AgcDecayStepMs,
-				"自动增益衰减", "decay", " 毫秒", false);
+				"自动增益衰减", "decay", " 毫秒", false, 0);
 		}
 
 		private void AdjustAgcSlopeForKeyboard(int direction, bool fine)
 		{
 			this.AdjustAgcParameterForKeyboard(this.agcSlopeNumericUpDown, direction,
-				MainForm.AgcSlopeStep, "自动增益斜率", "slope", string.Empty, false);
+				MainForm.AgcSlopeStep, "自动增益斜率", "slope", string.Empty, false, 0);
 		}
 
 		/// <summary>
@@ -61,7 +67,7 @@ namespace SDRSharp
 		/// 走控件而不是直接写 _vfo：ValueChanged 里还有 NotifyPropertyChanged 那条链，绕过去只改了半边。
 		/// </summary>
 		private void AdjustAgcParameterForKeyboard(NumericUpDown control, int direction, int step,
-			string label, string diagKey, string unit, bool decibels)
+			string label, string diagKey, string unit, bool decibels, int decibelOffset)
 		{
 			if (control == null || this._vfo == null)
 			{
@@ -103,6 +109,11 @@ namespace SDRSharp
 				{
 					text += "，已达最小";
 				}
+			}
+			// 只在数值真的变了的时候补门限：撞墙那句已经够长，再拖半句就听不清重点。
+			if (decibels && decibelOffset != 0 && !atWall)
+			{
+				text += "，门限" + MainForm.FormatDecibels(next + decibelOffset) + "满刻度";
 			}
 			bool agcOn = this.agcCheckBox != null && this.agcCheckBox.Checked;
 			if (!agcOn)
