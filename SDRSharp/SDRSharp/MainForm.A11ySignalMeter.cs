@@ -117,7 +117,9 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Diag("SIGNAL METER level=" + MainForm.FormatDbForDiag(level) + " verdict=" + verdict + (turned ? " turned=1" : string.Empty));
 			}
-			this._accessibilityAnnouncer.Announce(this.BuildSignalMeterText(level, verdict, turned), false);
+			// 周期提示走后台通道：开着监视再按 F1 或 F2，长句不会被"出现信号"截断。
+			// 开监视、停监视这两句仍走 Announce，那是用户刚按过键、正等着听结果。
+			this._accessibilityAnnouncer.AnnounceBackground(this.BuildSignalMeterText(level, verdict, turned));
 		}
 
 		private void StopSignalMeter(string text)

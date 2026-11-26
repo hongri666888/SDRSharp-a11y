@@ -354,6 +354,23 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 后台播报：不打断正在朗读的内容，供信号监视这类周期性提示使用。
+		/// 监视器每秒都可能出声，若与 F1 帮助、F2 状态共用打断通道，长句会被从中间切掉。
+		/// 它也不参与防抖计时：先把上次播报时刻存下、播完再放回，
+		/// 免得用户紧接着按下的快捷键被误判成"刚播过"而推迟。
+		/// </summary>
+		public void AnnounceBackground(string text)
+		{
+			if (string.IsNullOrEmpty(text))
+			{
+				return;
+			}
+			DateTime lastSpoken = this._lastSpoken;
+			this.SpeakNow(text, false);
+			this._lastSpoken = lastSpoken;
+		}
+
+		/// <summary>
 		/// 强制延迟播报：无视防抖窗口，delayMs 毫秒后送出。
 		/// 用于切位播报——读屏软件对方向键的即时处理会在播报开始约 250ms 处掐断语音，
 		/// 把播报整体后移即可避开。
@@ -377,13 +394,22 @@ namespace SDRSharp
 
 		private void SpeakNow(string text)
 		{
+			this.SpeakNow(text, this._speakInterrupt);
+		}
+
+		/// <summary>
+		/// 送出一次播报。interrupt 为 false 时交给读屏排队，不掐断正在朗读的内容。
+		/// 只有用户没有主动索取的周期提示才传 false。
+		/// </summary>
+		private void SpeakNow(string text, bool interrupt)
+		{
 			this._lastSpoken = DateTime.Now;
 			// P1.5 对照实验：可选尾部填充。只改送给争渡的文本，
 			// AccessibleName 与后备通道一律保持原文，因此填充字不会进入读屏缓存、
 			// 不会出现在剪贴板，也不会污染任何对外可见的文本。
 			string text2 = this._tailPadEnabled ? (text + this._tailPadText) : text;
 			int state = ZdsrSpeech.GetState();
-			bool flag = ZdsrSpeech.Speak(text2, this._speakInterrupt);
+			bool flag = ZdsrSpeech.Speak(text2, interrupt);
 			this.Diag(string.Concat(new string[]
 			{
 				"SPEAK len=",
@@ -391,7 +417,7 @@ namespace SDRSharp
 				" pad=",
 				this._tailPadEnabled ? "1" : "0",
 				" interrupt=",
-				this._speakInterrupt ? "1" : "0",
+				interrupt ? "1" : "0",
 				" rc=",
 				flag ? "ok" : "fail",
 				" st0=",
