@@ -1,5 +1,6 @@
 using SDRSharp.Radio;
 using System;
+using System.Drawing;
 using System.Text;
 using System.Windows.Forms;
 
@@ -74,7 +75,7 @@ namespace SDRSharp
 			StringBuilder stringBuilder = new StringBuilder();
 			// 光标文案本身就带“第 N 个，共 M 个”，开头不再重复一遍总数。
 			stringBuilder.Append("收藏列表，").Append(this.BuildFavoriteListCursorText());
-			stringBuilder.Append(this.OnceHint("favorite-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，Delete 删除这一条，F1 听快捷键，Escape 退出"));
+			stringBuilder.Append(this.OnceHint("favorite-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，Delete 删除这一条，N 起名字，F1 听快捷键，Escape 退出"));
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
@@ -101,7 +102,7 @@ namespace SDRSharp
 			}
 		}
 
-		/// <summary>一条收藏的念法：频率、解调模式、带宽。和跳转播报的前半段同一口径。</summary>
+		/// <summary>一条收藏的念法：台名、频率、解调模式、带宽。和跳转播报的前半段同一口径。</summary>
 		private string DescribeFavoriteListEntry(int index)
 		{
 			if (index < 0 || index >= this._favoriteStations.Count)
@@ -110,6 +111,11 @@ namespace SDRSharp
 			}
 			MainForm.FavoriteStation station = this._favoriteStations[index];
 			StringBuilder stringBuilder = new StringBuilder();
+			// 名字排在最前：收藏攒多以后人靠名字认台，不靠频率。
+			if (!string.IsNullOrEmpty(station.Name))
+			{
+				stringBuilder.Append(station.Name).Append('，');
+			}
 			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequency(station.Frequency));
 			if (station.HasMode)
 			{
@@ -210,7 +216,7 @@ namespace SDRSharp
 			}
 			int index = this._favoriteListCursor;
 			MainForm.FavoriteStation removed = this._favoriteStations[index];
-			string shown = this._accessibilityAnnouncer.FormatFrequency(removed.Frequency);
+			string shown = MainForm.DescribeFavoriteTitle(removed.Name, this._accessibilityAnnouncer.FormatFrequency(removed.Frequency));
 			this._favoriteStations.RemoveAt(index);
 			this.SaveFavoriteStations();
 			if (this._accessibilityAnnouncer.DiagEnabled)
@@ -250,6 +256,188 @@ namespace SDRSharp
 			{
 				this.ExitFavoriteList(false);
 			}
+		}
+
+		/// <summary>
+		/// 裸 N：给收藏起名字或写备注。
+		/// 在收藏列表里改的是光标那一条；在其他地方改的是当前频率那一条，
+		/// 当前频率还没收藏就先按老路径收藏一条再起名，一步做完。
+		///
+		/// FavoriteStation 是结构体：直接写 _favoriteStations[i].Name = x 编不过，
+		/// 改局部副本又是静默无效，只能「取出—改—放回」，和波段状态那边同一个道理。
+		/// </summary>
+		private void NameFavoriteStationForKeyboard()
+		{
+			int index;
+			if (this._favoriteListActive && this._favoriteStations.Count > 0)
+			{
+				if (this._favoriteListCursor < 0 || this._favoriteListCursor >= this._favoriteStations.Count)
+				{
+					this._favoriteListCursor = 0;
+				}
+				index = this._favoriteListCursor;
+			}
+			else
+			{
+				long frequency = this.Frequency;
+				index = this.FindFavoriteIndex(frequency);
+				if (index < 0)
+				{
+					// 没收藏过就先收藏：命名必须有落点。「先按 S 再来一次」是两步操作，
+					// 而按 N 的意图很明确，就是给现在这个台起个名字。
+					this.AddFavoriteStationForKeyboard();
+					// 收藏会按频率重排，必须按频率重新定位，不能沿用刚才算出的下标。
+					index = this.FindFavoriteIndex(frequency);
+					if (index < 0)
+					{
+						this._accessibilityAnnouncer.Announce("无法命名，收藏没有建立成功", false);
+						return;
+					}
+				}
+			}
+			MainForm.FavoriteStation station = this._favoriteStations[index];
+			string shown = this._accessibilityAnnouncer.FormatFrequency(station.Frequency);
+			string before = string.IsNullOrEmpty(station.Name) ? string.Empty : station.Name;
+			string input;
+			using (FavoriteNameDialog dialog = new FavoriteNameDialog(shown, before))
+			{
+				if (dialog.ShowDialog(this) != DialogResult.OK)
+				{
+					// 取消也要出声：彻底安静只会让人以为按键没生效。
+					this._accessibilityAnnouncer.Announce("已取消，名字未改变", false);
+					return;
+				}
+				input = dialog.FavoriteName;
+			}
+			string name = (input == null) ? string.Empty : input.Trim();
+			if (name.Length == 0)
+			{
+				if (before.Length == 0)
+				{
+					this._accessibilityAnnouncer.Announce(shown + " 还没有名字，无需删除", false);
+					return;
+				}
+				station.Name = string.Empty;
+				this._favoriteStations[index] = station;
+				this.SaveFavoriteStations();
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("FAVORITE NAME freq=" + station.Frequency + " result=cleared was=" + before);
+				}
+				this._accessibilityAnnouncer.Announce("已删除 " + shown + " 的名字", false);
+				return;
+			}
+			station.Name = name;
+			this._favoriteStations[index] = station;
+			this.SaveFavoriteStations();
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("FAVORITE NAME freq=" + station.Frequency + " result=set name=" + name + " index=" + (index + 1) + "/" + this._favoriteStations.Count);
+			}
+			// 在列表里改完，序号和相邻关系都没动，回一句完整的光标文案最省事。
+			string text = this._favoriteListActive
+				? ("已命名，" + this.BuildFavoriteListCursorText())
+				: ("已命名 " + shown + " 为 " + name + "，共 " + this._favoriteStations.Count + " 个");
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+	}
+
+	/// <summary>
+	/// 台名输入的模态对话框。与频率输入同款：单开窗口是因为主窗体的 SpectrumKeyFilter
+	/// 只在主窗体自己持焦时才接管按键，窗口一弹出就自动放行，
+	/// 字母不会被当成解调模式快捷键，中文输入法也照常可用。
+	/// </summary>
+	internal sealed class FavoriteNameDialog : Form
+	{
+		private readonly Label _hintLabel;
+		private readonly TextBox _inputBox;
+		private readonly Button _okButton;
+		private readonly Button _cancelButton;
+		private string _favoriteName;
+
+		public string FavoriteName
+		{
+			get
+			{
+				return this._favoriteName;
+			}
+		}
+
+		public FavoriteNameDialog(string frequencyText, string currentName)
+		{
+			this._favoriteName = null;
+			this.Text = "台名与备注";
+			this.FormBorderStyle = FormBorderStyle.FixedDialog;
+			this.StartPosition = FormStartPosition.CenterParent;
+			this.MaximizeBox = false;
+			this.MinimizeBox = false;
+			this.ShowInTaskbar = false;
+			this.ClientSize = new Size(468, 158);
+
+			string hint = "给 " + frequencyText + " 起名字或写备注。回车确认，Esc 取消；清空后确认等于删掉名字。";
+			hint += "最多 40 个字，不能有英文的冒号和逗号，中文标点可以。";
+			this._hintLabel = new Label();
+			this._hintLabel.Text = hint;
+			this._hintLabel.Location = new Point(14, 12);
+			this._hintLabel.Size = new Size(440, 46);
+			this._hintLabel.AccessibleName = "输入说明";
+			this._hintLabel.TabStop = false;
+
+			this._inputBox = new TextBox();
+			this._inputBox.Location = new Point(14, 64);
+			this._inputBox.Size = new Size(440, 24);
+			this._inputBox.AccessibleName = "台名";
+			this._inputBox.AccessibleDescription = "输入台名或备注，最多 40 个字。留空并确认等于删除名字。";
+			this._inputBox.Text = (currentName == null) ? string.Empty : currentName;
+			this._inputBox.TabIndex = 0;
+
+			this._okButton = new Button();
+			this._okButton.Text = "确定";
+			this._okButton.Location = new Point(258, 104);
+			this._okButton.Size = new Size(92, 30);
+			this._okButton.AccessibleName = "确定";
+			this._okButton.TabIndex = 1;
+			this._okButton.Click += new EventHandler(this.HandleOkClick);
+
+			this._cancelButton = new Button();
+			this._cancelButton.Text = "取消";
+			this._cancelButton.Location = new Point(362, 104);
+			this._cancelButton.Size = new Size(92, 30);
+			this._cancelButton.AccessibleName = "取消";
+			this._cancelButton.TabIndex = 2;
+			this._cancelButton.DialogResult = DialogResult.Cancel;
+
+			this.AcceptButton = this._okButton;
+			this.CancelButton = this._cancelButton;
+			this.Controls.Add(this._hintLabel);
+			this.Controls.Add(this._inputBox);
+			this.Controls.Add(this._okButton);
+			this.Controls.Add(this._cancelButton);
+			this.Shown += new EventHandler(this.HandleShown);
+		}
+
+		private void HandleShown(object sender, EventArgs e)
+		{
+			// 预填现有名字并全选：改名时读屏会先念一遍旧名，盲人改几个字即可。
+			this._inputBox.Focus();
+			this._inputBox.SelectAll();
+		}
+
+		private void HandleOkClick(object sender, EventArgs e)
+		{
+			string normalized;
+			string error = MainForm.CheckFavoriteName(this._inputBox.Text, out normalized);
+			if (error != null)
+			{
+				// 不关闭对话框：错误用系统消息框说，读屏对它的支持最确定。
+				MessageBox.Show(this, error, "名字有误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				this._inputBox.Focus();
+				this._inputBox.SelectAll();
+				return;
+			}
+			this._favoriteName = normalized;
+			this.DialogResult = DialogResult.OK;
+			this.Close();
 		}
 	}
 }

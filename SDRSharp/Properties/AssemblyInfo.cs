@@ -13,6 +13,6 @@ using System.Security.Permissions;
 [assembly: AssemblyDescription("Software Defined Radio")]
 [assembly: AssemblyProduct("SDR#")]
 [assembly: AssemblyCopyright("Copyright © Youssef TOUIL 2012")]
-[assembly: AssemblyFileVersion("1.7.7")]
+[assembly: AssemblyFileVersion("1.7.8")]
 [assembly: SecurityPermission(SecurityAction.RequestMinimum, SkipVerification = true)]
-[assembly: AssemblyVersion("1.7.7")]
+[assembly: AssemblyVersion("1.7.8")]

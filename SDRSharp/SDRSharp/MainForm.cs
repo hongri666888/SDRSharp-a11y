@@ -568,6 +568,12 @@ namespace SDRSharp
 			public bool HasMode;
 
 			public int[] State;
+
+			/// <summary>
+			/// 台名与备注，存在收藏文件的第 4 段。空字符串表示没起名。
+			/// 名字只是标签，不参与匹配：频率依旧是唯一键，改名不会变成另一条收藏。
+			/// </summary>
+			public string Name;
 		}
 
 		/// <summary>
@@ -582,6 +588,9 @@ namespace SDRSharp
 		/// 不再全机共用一个值——直采段和上变频段的晶振偏差本来就不是一个数。
 		/// </summary>
 		private const int FavoriteStateLength = 19;
+
+		/// <summary>台名长度上限。按字符计，一个汉字算一个。</summary>
+		private const int FavoriteNameMaxLength = 40;
 
 		/// <summary>
 		/// 隐藏波段预设：只记录范围和解调模式，不记录固定频率、固定带宽或其他参数。
@@ -4498,6 +4507,14 @@ namespace SDRSharp
 					this._accessibilityAnnouncer.ReplaySpeechHistory(1);
 					return true;
 				}
+				// 台名与备注（M33）：裸 N 取 Name。带修饰键的 N 属于 Ctrl+Shift 组（NFM），
+				// 刚按过 Ctrl+Shift+S 的人若没松手，按下去切的是解调模式，所以收藏成功的
+				// 播报里专门写了「松掉 Ctrl 和 Shift」。
+				if (key == Keys.N)
+				{
+					this.NameFavoriteStationForKeyboard();
+					return true;
+				}
 				if (key == Keys.F3)
 				{
 					this.AdjustVolumeForKeyboard(1);
@@ -5540,9 +5557,11 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 从配置读取收藏电台。每项形如 "频率:模式:设置"，例如
-		/// "97100000:WFM:200000|0|1|30|1|0|1|0|0|0|0|0"。
-		/// 只写频率、或只写频率加模式的旧项也认，缺什么就按缺省处理。
+		/// 从配置读取收藏电台。每项形如 "频率:模式:设置:台名"，例如
+		/// "97100000:WFM:200000|0|1|30|1|0|1|0|0|0|0|0:中央台"。
+		/// 只写频率、只写频率加模式、只写频率加设置的旧项也认，缺什么就按缺省处理。
+		/// 台名固定是第 4 段：旧版程序读到多出来的这一段会忽略，
+		/// 新版读到旧行则名字为空，两个方向都不会让整行解析失败。
 		/// 频率是唯一键：加载时同频率的多条按覆盖处理（后面的赢），
 		/// 再按频率升序排序，排序是为了让 Ctrl+Shift+, / . 的跳转顺序可预期。
 		/// </summary>
@@ -5596,6 +5615,12 @@ namespace SDRSharp
 				if (parts.Length > 2)
 				{
 					station.State = MainForm.ParseFavoriteState(parts[2], station.Mode);
+				}
+				// 台名固定取第 4 段。正常写入的名字不可能带冒号（输入时已拦下），
+				// 手改带冒号也只会被截到第一个冒号之前，不至于让整行读不出来。
+				if (parts.Length > 3)
+				{
+					station.Name = MainForm.SanitizeFavoriteName(parts[3]);
 				}
 				this._favoriteStations.Add(station);
 			}
@@ -5730,6 +5755,82 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 读文件时洗名字：去掉控制字符（换行、制表符会让一行收藏裂成两行）、
+		/// 去首尾空白、超长截断。这里只修不报错——一条脏名字不该让整个收藏读不出来，
+		/// 用户输入那一侧由对话框把关，报错时人能立刻改。
+		/// </summary>
+		private static string SanitizeFavoriteName(string name)
+		{
+			if (string.IsNullOrEmpty(name))
+			{
+				return string.Empty;
+			}
+			StringBuilder stringBuilder = new StringBuilder(name.Length);
+			for (int i = 0; i < name.Length; i++)
+			{
+				char c = name[i];
+				if (!char.IsControl(c))
+				{
+					stringBuilder.Append(c);
+				}
+			}
+			string text = stringBuilder.ToString().Trim();
+			if (text.Length > MainForm.FavoriteNameMaxLength)
+			{
+				text = text.Substring(0, MainForm.FavoriteNameMaxLength);
+			}
+			return text;
+		}
+
+		/// <summary>
+		/// 检查用户输入的台名。返回 null 表示可以落盘（空串表示删除名字），
+		/// 否则返回一句能直接念给用户听的原因。
+		/// 冒号是收藏文件的字段分隔符；英文逗号在旧格式里是条目分隔符
+		/// （WriteFavoriteStationsText 至今仍按逗号拆行），名字里带它会把一条拆成两条。
+		/// 对话框是独立类，拿不到 private 成员，所以这里必须是 internal。
+		/// </summary>
+		internal static string CheckFavoriteName(string raw, out string normalized)
+		{
+			normalized = string.Empty;
+			string text = (raw == null) ? string.Empty : raw.Trim();
+			if (text.Length == 0)
+			{
+				return null;
+			}
+			if (text.IndexOf(':') >= 0)
+			{
+				return "名字里不能有英文冒号，那是收藏文件的字段分隔符";
+			}
+			if (text.IndexOf(',') >= 0)
+			{
+				return "名字里不能有英文逗号，收藏文件用逗号分隔旧格式条目，会把一条拆成两条";
+			}
+			for (int i = 0; i < text.Length; i++)
+			{
+				if (char.IsControl(text[i]))
+				{
+					return "名字里不能有换行或制表符";
+				}
+			}
+			if (text.Length > MainForm.FavoriteNameMaxLength)
+			{
+				return "名字最多 " + MainForm.FavoriteNameMaxLength + " 个字，现在 " + text.Length + " 个";
+			}
+			normalized = text;
+			return null;
+		}
+
+		/// <summary>有名字就念「名字，频率」，没名字只念频率。</summary>
+		private static string DescribeFavoriteTitle(string name, string frequencyText)
+		{
+			if (string.IsNullOrEmpty(name))
+			{
+				return frequencyText;
+			}
+			return name + "，" + frequencyText;
+		}
+
+		/// <summary>
 		/// 把收藏列表写回程序目录的收藏电台文件。每次增删后立即调用，不等退出，
 		/// 避免程序异常终止时丢掉刚收藏的电台。
 		/// </summary>
@@ -5748,6 +5849,26 @@ namespace SDRSharp
 					{
 						text += ":" + stateText;
 					}
+				}
+				// 台名接在第 4 段：缺的段用冒号补齐，读回时按位置取，
+				// 不需要额外标记「这条有没有名字」。名字为空就一个字都不多写，
+				// 没起过名的收藏行保持原来的三段形状。
+				if (!string.IsNullOrEmpty(station.Name))
+				{
+					int segments = 1;
+					for (int c = 0; c < text.Length; c++)
+					{
+						if (text[c] == ':')
+						{
+							segments++;
+						}
+					}
+					while (segments < 4)
+					{
+						text += ":";
+						segments++;
+					}
+					text += station.Name;
 				}
 				array[i] = text;
 			}
@@ -5896,13 +6017,16 @@ namespace SDRSharp
 				updated.Mode = mode;
 				updated.HasMode = true;
 				updated.State = state;
+				// 覆盖收藏时留住旧名字：改完带宽静噪再按一次 S 是常规操作，
+				// 顺手把名字清掉等于每改一次设置就得重新起一次名。
+				updated.Name = old.Name;
 				this._favoriteStations[existingIndex] = updated;
 				this.SaveFavoriteStations();
 				if (this._accessibilityAnnouncer.DiagEnabled)
 				{
 					this._accessibilityAnnouncer.Diag("FAVORITE ADD freq=" + frequency + " mode=" + mode + " result=updated from=" + (old.HasMode ? old.Mode.ToString() : "none") + " count=" + this._favoriteStations.Count);
 				}
-				this._accessibilityAnnouncer.Announce("已更新收藏 " + shown + "，" + modeName + "，设置已一并保存，共 " + this._favoriteStations.Count + " 个", false);
+				this._accessibilityAnnouncer.Announce("已更新收藏 " + MainForm.DescribeFavoriteTitle(old.Name, shown) + "，" + modeName + "，设置已一并保存，共 " + this._favoriteStations.Count + " 个", false);
 				this.SyncFavoriteListCursorForFrequency(frequency);
 				return;
 			}
@@ -5911,6 +6035,7 @@ namespace SDRSharp
 			station.Mode = mode;
 			station.HasMode = true;
 			station.State = state;
+			station.Name = string.Empty;
 			this._favoriteStations.Add(station);
 			this.SortFavoriteStations();
 			this.SaveFavoriteStations();
@@ -5918,7 +6043,14 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Diag("FAVORITE ADD freq=" + frequency + " mode=" + mode + " state=" + MainForm.FormatFavoriteState(state) + " result=added count=" + this._favoriteStations.Count);
 			}
-			this._accessibilityAnnouncer.Announce("已收藏 " + shown + "，" + summary + "，设置已一并保存，共 " + this._favoriteStations.Count + " 个", false);
+			string addedText = "已收藏 " + shown + "，" + summary + "，设置已一并保存，共 " + this._favoriteStations.Count + " 个";
+			// 提示必须先松修饰键：Ctrl 和 Shift 还按着的时候按 N 是 NFM 解调，不是命名。
+			string nameHint = this.OnceHint("favorite-name", "。松掉 Ctrl 和 Shift 后单按 N 可以给它起名字");
+			if (nameHint != null)
+			{
+				addedText += nameHint;
+			}
+			this._accessibilityAnnouncer.Announce(addedText, false);
 			this.SyncFavoriteListCursorForFrequency(frequency);
 		}
 
@@ -5942,13 +6074,15 @@ namespace SDRSharp
 			}
 			// 删除按频率匹配，不看模式：用户站在 97.6 上按删除，想删的就是这个频点，
 			// 当前模式恰好不同不该成为删不掉的理由。
+			// 先取一份副本：从名单里删掉之后，就再也取不到那条的名字了。
+			MainForm.FavoriteStation removed = this._favoriteStations[index];
 			this._favoriteStations.RemoveAt(index);
 			this.SaveFavoriteStations();
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("FAVORITE REMOVE freq=" + frequency + " result=removed count=" + this._favoriteStations.Count);
 			}
-			this._accessibilityAnnouncer.Announce("已删除收藏 " + shown + "，剩余 " + this._favoriteStations.Count + " 个", false);
+			this._accessibilityAnnouncer.Announce("已删除收藏 " + MainForm.DescribeFavoriteTitle(removed.Name, shown) + "，剩余 " + this._favoriteStations.Count + " 个", false);
 			this.SyncFavoriteListCursorForFrequency(frequency);
 		}
 
@@ -6090,7 +6224,13 @@ namespace SDRSharp
 			long actual = this.Frequency;
 			DetectorType actualMode = this._vfo.DetectorType;
 			bool frequencyChanged = actual != current;
-			string text = "第 " + (index + 1) + " 个收藏，共 " + count + " 个，" + this._accessibilityAnnouncer.FormatFrequency(actual) + "，" + this.DescribeDetectorType(actualMode);
+			// 有名字先念名字：跳过去时人先认「是不是我要的那个台」，频率是第二层信息。
+			string text = "第 " + (index + 1) + " 个收藏，共 " + count + " 个，";
+			if (!string.IsNullOrEmpty(station.Name))
+			{
+				text += station.Name + "，";
+			}
+			text += this._accessibilityAnnouncer.FormatFrequency(actual) + "，" + this.DescribeDetectorType(actualMode);
 			text = this.AppendPpmChangeText(text, ppmBeforeJump);
 			if (stateRestored)
 			{
@@ -6120,7 +6260,7 @@ namespace SDRSharp
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("FAVORITE JUMP dir=" + diagDir + " from=" + current + " target=" + target + " actual=" + actual + " storedMode=" + (station.HasMode ? station.Mode.ToString() : "none") + " mode=" + actualMode + " modeChanged=" + (modeChanged ? "1" : "0") + " state=" + (stateRestored ? "restored" : "none") + " bandwidth=" + this.FilterBandwidth + " squelch=" + this.SquelchThreshold + "/" + (this.SquelchEnabled ? "1" : "0") + " index=" + (index + 1) + "/" + count + " band=" + this._activeBandIndex + " bandChanged=" + (bandChanged ? "1" : "0"));
+				this._accessibilityAnnouncer.Diag("FAVORITE JUMP dir=" + diagDir + " from=" + current + " target=" + target + " actual=" + actual + " storedMode=" + (station.HasMode ? station.Mode.ToString() : "none") + " mode=" + actualMode + " modeChanged=" + (modeChanged ? "1" : "0") + " state=" + (stateRestored ? "restored" : "none") + " name=" + (string.IsNullOrEmpty(station.Name) ? "-" : station.Name) + " bandwidth=" + this.FilterBandwidth + " squelch=" + this.SquelchThreshold + "/" + (this.SquelchEnabled ? "1" : "0") + " index=" + (index + 1) + "/" + count + " band=" + this._activeBandIndex + " bandChanged=" + (bandChanged ? "1" : "0"));
 			}
 			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
 		}
@@ -7537,7 +7677,7 @@ namespace SDRSharp
 			}
 			else if (this._favoriteListActive)
 			{
-				text = "收藏列表快捷键。上下键逐条浏览收藏，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条。";
+				text = "收藏列表快捷键。上下键逐条浏览收藏，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，N 给这一条起名字或者改备注。";
 				text += "F1 听这段帮助，Escape 退出；按 Tab 离开时也会自动退出收藏列表。";
 			}
 			else
@@ -7572,6 +7712,7 @@ namespace SDRSharp
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪、自动增益和频率校正等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
 			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。收藏存在程序目录的收藏电台文件夹里，是一个能用记事本打开的文本文件，整个程序目录拷到别的电脑，收藏也跟着过去。";
+			text += "给收藏起名字：松掉所有修饰键，单按 N。在收藏列表里按 N 改的是光标那一条，在其他地方按 N 改的是当前频率那一条；当前频率还没收藏，会先收藏再起名，一步做完。名字可以清空，清空后确认等于删掉名字。最多四十个字，不能有英文的冒号和逗号，中文标点可以。名字存在收藏文件的第 4 段，列表和逗号句号跳转都会先念名字。";
 			text += "Ctrl 加 R 开始或停止录音，把解调后的声音存成 wav 文件，录音期间调音量不影响文件内容。停止接收、换带宽或换模式导致采样率变化、达到录音时长上限、磁盘快满、关闭程序，五种情况都会自动停止并说明原因；关闭程序时也会先把文件收尾保存，不会留下半截。";
 			text += "Shift 加 R 打开录音文件夹。文件就在程序目录的录音文件夹里，跟着软件走，整个程序目录搬到别处录音也还在；文件名带时间、频率和解调模式，例如 SDR-20261126-194012-145.500MHz-AM.wav。";
 			this._accessibilityAnnouncer.Announce(text, false);

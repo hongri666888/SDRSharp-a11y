@@ -110,7 +110,7 @@ namespace SDRSharp
 				}
 				StringBuilder builder = new StringBuilder();
 				builder.Append("# SDR# 收藏电台\r\n");
-				builder.Append("# 每行一个收藏，格式是 频率:解调模式:设置快照，程序会自动重写本文件。\r\n");
+				builder.Append("# 每行一个收藏，格式是 频率:解调模式:设置快照:台名，最后的台名可以省略，程序会自动重写本文件。\r\n");
 				builder.Append("# 以 # 开头的行是注释；手改时只改数值部分，别动冒号。\r\n");
 				string[] lines = text.Split(new char[] { '\r', '\n' });
 				for (int i = 0; i < lines.Length; i++)
