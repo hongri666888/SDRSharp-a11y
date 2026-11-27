@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using System.Collections.Concurrent;
 using System.Configuration;
 using System.Diagnostics;
@@ -96,6 +96,16 @@ namespace SDRSharp
 
 		private string _pendingText;
 		private DateTime _lastSpoken = DateTime.MinValue;
+
+		// ---- 播报历史（M32）----
+		// 只存真的送出去过的文本，不存动作。20 条 × 平均 40 字约 800 字，内存可忽略。
+		// 重听本身不写历史，否则连按 F11 会把自己挤满。
+		private const int SpeechHistoryCapacity = 20;
+		private readonly string[] _speechHistory = new string[AccessibilityAnnouncer.SpeechHistoryCapacity];
+		private int _speechHistoryStart;
+		private int _speechHistoryCount;
+		// 重听游标：-1 表示没在重听（跟随最新），0 表示最新一条，依次往旧。
+		private int _speechHistoryCursor = -1;
 
 		/// <summary>后台播报待发槽位。只保留最新一条，绝不排队。</summary>
 		private string _backgroundPending;
@@ -356,6 +366,120 @@ namespace SDRSharp
 			this._debounceTimer.Interval = (this._debounceMs > 0) ? this._debounceMs : 1;
 		}
 
+		/// <summary>
+		/// 用户主动要求停止朗读（M32）：清掉还没播出去的内容，再让读屏闭嘴。
+		/// 不播报"已停止"——那等于又出声。Esc 在没有其他上下文时走到这里。
+		/// </summary>
+		internal void StopSpeaking()
+		{
+			this.CancelPending();
+			this.ClearBackgroundPending();
+			this._speechHistoryCursor = -1;
+			ZdsrSpeech.Stop();
+			this.Diag("STOP by keyboard");
+		}
+
+		/// <summary>把一条真的送出去的文本记进历史。与最新一条完全相同的合并，不重复记。</summary>
+		private void RecordSpeech(string text)
+		{
+			if (string.IsNullOrEmpty(text) || text.Trim().Length == 0)
+			{
+				return;
+			}
+			int newest = this.GetHistoryIndex(0);
+			if (newest >= 0 && string.Equals(this._speechHistory[newest], text, StringComparison.Ordinal))
+			{
+				this._speechHistoryCursor = -1;
+				return;
+			}
+			int slot;
+			if (this._speechHistoryCount < AccessibilityAnnouncer.SpeechHistoryCapacity)
+			{
+				slot = (this._speechHistoryStart + this._speechHistoryCount) % AccessibilityAnnouncer.SpeechHistoryCapacity;
+				this._speechHistoryCount++;
+			}
+			else
+			{
+				slot = this._speechHistoryStart;
+				this._speechHistoryStart = (this._speechHistoryStart + 1) % AccessibilityAnnouncer.SpeechHistoryCapacity;
+			}
+			this._speechHistory[slot] = text;
+			this._speechHistoryCursor = -1;
+		}
+
+		/// <summary>按"从新到旧"的偏移取历史下标，越界返回 -1。</summary>
+		private int GetHistoryIndex(int offsetFromNewest)
+		{
+			if (offsetFromNewest < 0 || offsetFromNewest >= this._speechHistoryCount)
+			{
+				return -1;
+			}
+			return (this._speechHistoryStart + this._speechHistoryCount - 1 - offsetFromNewest) % AccessibilityAnnouncer.SpeechHistoryCapacity;
+		}
+
+		/// <summary>
+		/// 重听与历史翻页（M32）。direction 为负往旧走，为正往新走。
+		/// 只念文本，不重放动作；翻页与边界提示都不写历史。
+		/// </summary>
+		internal void ReplaySpeechHistory(int direction)
+		{
+			if (this._speechHistoryCount <= 0)
+			{
+				this.SpeakReplay("还没有播报记录");
+				return;
+			}
+			if (direction < 0)
+			{
+				if (this._speechHistoryCursor < 0)
+				{
+					this._speechHistoryCursor = 0;
+				}
+				else if (this._speechHistoryCursor < this._speechHistoryCount - 1)
+				{
+					this._speechHistoryCursor++;
+				}
+				else
+				{
+					this.SpeakReplay("已到最早一条");
+					return;
+				}
+			}
+			else
+			{
+				if (this._speechHistoryCursor < 0)
+				{
+					this.SpeakReplay("已是最新一条");
+					return;
+				}
+				if (this._speechHistoryCursor == 0)
+				{
+					this._speechHistoryCursor = -1;
+					this.SpeakReplay("已是最新一条");
+					return;
+				}
+				this._speechHistoryCursor--;
+			}
+			int index = this.GetHistoryIndex(this._speechHistoryCursor);
+			if (index >= 0)
+			{
+				this.SpeakReplay(this._speechHistory[index]);
+			}
+		}
+
+		/// <summary>
+		/// 只念一句、不进历史、不走防抖与后备通道。
+		/// 后备通道靠临时改控件可访问名称，重听时改名称会把读屏缓存弄脏，所以这里不用它。
+		/// </summary>
+		private void SpeakReplay(string text)
+		{
+			if (string.IsNullOrEmpty(text))
+			{
+				return;
+			}
+			this._lastSpoken = DateTime.Now;
+			bool flag = ZdsrSpeech.Speak(text, true);
+			this.Diag("REPLAY len=" + text.Length + " rc=" + (flag ? "ok" : "fail"));
+		}
 		private void DebounceTimer_Tick(object sender, EventArgs e)
 		{
 			this._debounceTimer.Stop();
@@ -469,6 +593,12 @@ namespace SDRSharp
 		private void SpeakNow(string text, bool interrupt)
 		{
 			this._lastSpoken = DateTime.Now;
+			// 后台通道（interrupt = false）是信号监视那种每秒可能来一条的读数。
+			// 它不进历史：监视开着的时候，这些读数会把用户刚按出来的播报全挤掉。
+			if (interrupt)
+			{
+				this.RecordSpeech(text);
+			}
 			// P1.5 对照实验：可选尾部填充。只改送给争渡的文本，
 			// AccessibleName 与后备通道一律保持原文，因此填充字不会进入读屏缓存、
 			// 不会出现在剪贴板，也不会污染任何对外可见的文本。

@@ -3721,6 +3721,13 @@ namespace SDRSharp
 				{
 					this._owner._accessibilityAnnouncer.Diag("FILTER " + key.ToString() + " ctrl=" + (ctrl ? "1" : "0") + " shift=" + (shift ? "1" : "0") + " alt=" + (alt ? "1" : "0") + " spectrum=" + (this._owner._spectrumReaderActive ? "1" : "0") + " waterfall=" + (this._owner._waterfallReaderActive ? "1" : "0"));
 				}
+				// 播报历史（M32）：按住 F11 或 F12 时系统每 33 毫秒补发一次 KEYDOWN，
+				// 会把游标一口气退到最早并连续念十几条。历史翻页只认首按。
+				if (repeatedKey && !ctrl && !shift && !alt
+					&& (key == Keys.F11 || key == Keys.F12))
+				{
+					return true;
+				}
 				if (this._owner.HandleGlobalNavigationShortcut(key, ctrl, shift, alt))
 				{
 					return true;
@@ -4468,6 +4475,29 @@ namespace SDRSharp
 			}
 			if (plainGroup)
 			{
+				// 停止播报（M32）：Esc 只在没有任何上下文时承担这一件事。
+				// 三个列表、频谱与瀑布读屏区、扫描进行中一律交回去，
+				// 退出列表、退出读屏区、停止扫描的行为一个字都不改。
+				if (key == Keys.Escape && !this._scanActive
+					&& !this._signalListActive && !this._recordingListActive
+					&& !this._favoriteListActive
+					&& !this._spectrumReaderActive && !this._waterfallReaderActive)
+				{
+					this._accessibilityAnnouncer.StopSpeaking();
+					return true;
+				}
+				// 播报历史（M32）：F11 往旧、F12 往新。裸 F11/F12 此前无人接。
+				// 列表与读屏区都不使用这两个键，所以不设豁免，任何位置都能重听。
+				if (key == Keys.F11)
+				{
+					this._accessibilityAnnouncer.ReplaySpeechHistory(-1);
+					return true;
+				}
+				if (key == Keys.F12)
+				{
+					this._accessibilityAnnouncer.ReplaySpeechHistory(1);
+					return true;
+				}
 				if (key == Keys.F3)
 				{
 					this.AdjustVolumeForKeyboard(1);
@@ -7514,6 +7544,7 @@ namespace SDRSharp
 			{
 				text = "快捷键。F1 听这段帮助，F2 汇报当前设置，F6 进入或退出频谱区，F7 进入或退出瀑布区。";
 				text += "进入对应区域后可按 F1 听该区域的详细操作。";
+				text += "任何一段念不完，按 Escape 或者按住 Shift 就能打断，不会再冒出新的播报；按 F11 重听刚才那一句，连按往更早退，F12 往新的一条走。";
 			}
 			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。";
 			text += "F5 打开或关闭收藏列表：上下键浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，Escape 退出。";
