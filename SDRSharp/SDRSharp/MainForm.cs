@@ -3651,6 +3651,11 @@ namespace SDRSharp
 		{
 			private const int WmKeyDown = 0x0100;
 
+			// F10 走的是系统键消息，不是普通按键消息。裸 F10 在 Windows 里被当成
+			// “激活菜单栏”，消息类型是 WM_SYSKEYDOWN；主窗体没有菜单栏，这个键此前
+			// 谁也没接，等于按下去毫无反应。只为这一个键放行这条消息，其余系统键不碰。
+			private const int WmSysKeyDown = 0x0104;
+
 			private const int WmLeftButtonDown = 0x0201;
 
 			private const int WmRightButtonDown = 0x0204;
@@ -3686,7 +3691,16 @@ namespace SDRSharp
 				}
 				if (m.Msg != SpectrumKeyFilter.WmKeyDown)
 				{
-					return false;
+					// F10 是以 WM_SYSKEYDOWN 到达的，会被这层“只收 WM_KEYDOWN”挡掉，
+					// 结果是按 F10 什么也不发生（兜底 KeyDown 里也没有 F10 分支）。
+					// 只放行裸 F10 这一个系统键；Alt 组合、Alt+F4 等仍走系统默认路径。
+					bool bareF10SysKey = m.Msg == SpectrumKeyFilter.WmSysKeyDown
+						&& ((Keys)(int)m.WParam & Keys.KeyCode) == Keys.F10
+						&& Control.ModifierKeys == Keys.None;
+					if (!bareF10SysKey)
+					{
+						return false;
+					}
 				}
 				// 主窗体失活（例如打开了设备设置对话框）时不接管，避免抢子窗口的键。
 				if (Form.ActiveForm != this._owner || !this._owner.ContainsFocus)
@@ -3759,6 +3773,50 @@ namespace SDRSharp
 				{
 					this._owner.ToggleFavoriteList();
 					return true;
+				}
+				// F10 在四个读屏区里都不承担别的职责，所以不设排除条件：谁激活都直接切到录音列表。
+				// 裸 F10 此前完全空闲，普通的 F 键序列里只剩它；窗体没有菜单栏，
+				// 也就不存在“F10 激活菜单”那个老问题。
+				if (key == Keys.F10 && !ctrl && !shift && !alt)
+				{
+					this._owner.ToggleRecordingList();
+					return true;
+				}
+				// 录音列表：与收藏列表、信号列表同一层软焦点，同样在四个读屏区之前判断。
+				// 按拍板结论不做列表内删除，删除仍走资源管理器，所以这里没有 Delete 分支。
+				if (this._owner._recordingListActive)
+				{
+					bool recordingListHandled = true;
+					switch (key)
+					{
+						case Keys.Up:
+							this._owner.MoveRecordingListCursor(-1);
+							break;
+						case Keys.Down:
+							this._owner.MoveRecordingListCursor(1);
+							break;
+						case Keys.Home:
+							this._owner.JumpRecordingListEdge(false);
+							break;
+						case Keys.End:
+							this._owner.JumpRecordingListEdge(true);
+							break;
+						case Keys.Space:
+						case Keys.Enter:
+							this._owner.PlayRecordingListCursor();
+							break;
+						case Keys.Escape:
+							this._owner.ExitRecordingList();
+							break;
+						case Keys.Tab:
+							this._owner.ExitRecordingList(false);
+							recordingListHandled = false;
+							break;
+						default:
+							recordingListHandled = false;
+							break;
+					}
+					return recordingListHandled;
 				}
 				// 收藏列表：和信号列表同一层软焦点，要排在两个读屏区之前判断，
 				// 因为读屏区激活时方向键归它们，晚一步收藏列表就拿不到上下键了。
@@ -6218,6 +6276,10 @@ namespace SDRSharp
 			{
 				this.ExitSignalList(false);
 			}
+			if (this._recordingListActive)
+			{
+				this.ExitRecordingList(false);
+			}
 			if (this._favoriteListActive)
 			{
 				this.ExitFavoriteList(false);
@@ -6277,6 +6339,10 @@ namespace SDRSharp
 			if (this._signalListActive)
 			{
 				this.ExitSignalList(false);
+			}
+			if (this._recordingListActive)
+			{
+				this.ExitRecordingList(false);
 			}
 			if (this._favoriteListActive)
 			{
@@ -7363,6 +7429,12 @@ namespace SDRSharp
 				text += "空格把电台调到光标所在频率，Ctrl 加 P 列出当前范围的信号，Escape 退出。";
 				text += "按 Tab 离开时也会自动退出频谱区，其他界面保持原有操作。";
 			}
+			else if (this._recordingListActive)
+			{
+				text = "录音列表快捷键。上下键逐条浏览录音，Home 和 End 到两端，回车或空格用系统播放器播放这一条。";
+				text += "列表按录音时间倒序，第 1 个就是最新录的那条，念的是时间、频率、模式和时长。";
+				text += "F1 听这段帮助，Escape 退出；按 Tab 离开时也会自动退出录音列表。";
+			}
 			else if (this._favoriteListActive)
 			{
 				text = "收藏列表快捷键。上下键逐条浏览收藏，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条。";
@@ -7376,6 +7448,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。";
 			text += "F5 打开或关闭收藏列表：上下键浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，Escape 退出。";
 			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，Escape 退出。";
+			text += "F10 打开或关闭录音列表：上下键浏览，Home 和 End 到两端，回车用系统播放器播放，Escape 退出。列表在打开那一刻扫描文件夹，刚录完的文件退出再按一次就能看到。";
 			text += "F9 扫描当前波段内的全部频率，Ctrl 加 F9 是循环扫描，Escape 停止或者让位；扫描结果会进入信号列表。";
 			text += "Ctrl 加 Shift 加 E 把信号列表存成文本文件，放在程序目录的信号列表文件夹里，扫描结果离开列表或退出程序都还在；文件名带时分秒，每按一次新增一个文件。";
 			text += "Shift 加 E 把当前全部设置存成一份文本快照，放在程序目录的设置快照文件夹里。想改参数又怕改乱，先按一下存个底，改坏了照着文件一条条调回去。";

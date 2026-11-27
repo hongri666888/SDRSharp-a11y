@@ -54,6 +54,10 @@ namespace SDRSharp
 			{
 				this.ExitSignalList(false);
 			}
+			if (this._recordingListActive)
+			{
+				this.ExitRecordingList(false);
+			}
 			int count = this._favoriteStations.Count;
 			if (count == 0)
 			{
@@ -68,7 +72,8 @@ namespace SDRSharp
 			this._favoriteListCursor = (index >= 0) ? index : 0;
 			this._favoriteListActive = true;
 			StringBuilder stringBuilder = new StringBuilder();
-			stringBuilder.Append("收藏列表，共 ").Append(count).Append(" 个，").Append(this.BuildFavoriteListCursorText());
+			// 光标文案本身就带“第 N 个，共 M 个”，开头不再重复一遍总数。
+			stringBuilder.Append("收藏列表，").Append(this.BuildFavoriteListCursorText());
 			stringBuilder.Append(this.OnceHint("favorite-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，Delete 删除这一条，F1 听快捷键，Escape 退出"));
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 			if (this._accessibilityAnnouncer.DiagEnabled)

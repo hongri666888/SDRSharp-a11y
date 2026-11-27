@@ -129,6 +129,7 @@
     <Compile Include="SDRSharp\MainForm.A11yFavorites.cs" />
     <Compile Include="SDRSharp\MainForm.A11yFilter.cs" />
     <Compile Include="SDRSharp\MainForm.A11ySnapshot.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yRecordings.cs" />
     <Compile Include="SDRSharp\SharpControlProxy.cs" />
   </ItemGroup>
   <ItemGroup>

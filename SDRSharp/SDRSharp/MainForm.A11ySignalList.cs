@@ -94,6 +94,10 @@ namespace SDRSharp
 			{
 				this.ExitFavoriteList(false);
 			}
+			if (this._recordingListActive)
+			{
+				this.ExitRecordingList(false);
+			}
 			if (!this.RefreshSignalList())
 			{
 				return;
