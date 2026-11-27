@@ -123,7 +123,8 @@ namespace SDRSharp
 				// 这种什么也收不到的组合。跨进新波段时
 				// 一律用该波段的原生模式，与 Ctrl+Shift+J/K 进波段的语义一致；
 				// 同一波段内微调频率则完全不动模式。
-				DetectorType nativeMode = MainForm._bandPresets[this._activeBandIndex].Mode;
+				// 完整限定名，理由同其他 A11y 分文件：不与同名属性混淆。
+				SDRSharp.Radio.DetectorType nativeMode = MainForm._bandPresets[this._activeBandIndex].Mode;
 				if (this._vfo.DetectorType != nativeMode)
 				{
 					RadioButton nativeButton = this.FindModeRadioButton(nativeMode);

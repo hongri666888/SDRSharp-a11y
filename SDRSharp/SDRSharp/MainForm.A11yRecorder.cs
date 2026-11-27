@@ -84,7 +84,9 @@ namespace SDRSharp
 				return;
 			}
 			long frequency = this.Frequency;
-			DetectorType detector = this._vfo.DetectorType;
+			// A11y 分文件一律写完整限定名，不依赖 using：MainForm 里存在同名属性，
+			// 少了 using 时会绑到属性上，报 CS0118 / CS0176。
+			SDRSharp.Radio.DetectorType detector = this._vfo.DetectorType;
 			string fileName = "SDR-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
 				+ "-" + MainForm.FormatRecordingFrequency(frequency)
 				+ "-" + detector.ToString() + ".wav";
