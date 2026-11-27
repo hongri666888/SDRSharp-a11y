@@ -189,7 +189,7 @@ namespace SDRSharp
 				return;
 			}
 			// 念实际落盘的那个目录，不念"程序目录"这种想当然的说法：
-			// 程序目录写不进时会退到"我的音乐"，那时再念程序目录就是骗人。
+			// 配置项把录音目录指到别处、那里又写不进去时会退回程序目录，念错地方一样是骗人。
 			string folder = null;
 			try
 			{
@@ -284,7 +284,7 @@ namespace SDRSharp
 		/// <summary>Shift+R：打开录音目录。第一次用的时候连目录一起建出来。</summary>
 		private void OpenRecordingFolderForKeyboard()
 		{
-			// 优先开"刚才实际用的那个目录"：程序目录写不进时录音退到了"我的音乐"，
+			// 优先开"刚才实际用的那个目录"：配置项指到别处又写不进时，录音退回了程序目录，
 			// 这时还按默认路径开，打开的会是个空目录。
 			string folder = string.IsNullOrEmpty(this._recorderLastFolder) ? this.ResolveRecordingFolder() : this._recorderLastFolder;
 			try

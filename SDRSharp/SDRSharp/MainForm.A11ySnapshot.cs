@@ -97,8 +97,8 @@ namespace SDRSharp
 			builder.Append("解调：").Append(this.DescribeDemodulator()).Append("\r\n");
 			builder.Append("\r\n");
 
-			// 频率校正是全局设置，不属于任何波段；不写进快照的话，
-			// 事后照着文件逐条调回去时会漏掉它，频率怎么调都对不准。
+			// 频率校正跟着波段和模式走，这里写的是"本波段本模式"这一格的数，
+			// 不是全机共用值；事后照着文件逐条调回去时才不会漏掉它。
 			builder.Append("[频率校正]\r\n");
 			builder.Append("PPM：").Append(this._ppmCorrection).Append("\r\n");
 			if (this._ppmCorrection != 0)

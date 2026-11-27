@@ -578,8 +578,10 @@ namespace SDRSharp
 		/// <summary>
 		/// 一条收藏或波段模式快照的完整长度，必须和 GetModeState 返回的数组长度一致。
 		/// 新增字段只能追加到末尾，保证旧收藏、旧波段配置可迁移。
+		/// 第 19 项（下标 18）是频偏校正：它和带宽、静噪一样按波段按模式各记一份，
+		/// 不再全机共用一个值——直采段和上变频段的晶振偏差本来就不是一个数。
 		/// </summary>
-		private const int FavoriteStateLength = 18;
+		private const int FavoriteStateLength = 19;
 
 		/// <summary>
 		/// 隐藏波段预设：只记录范围和解调模式，不记录固定频率、固定带宽或其他参数。
@@ -4799,6 +4801,9 @@ namespace SDRSharp
 			seed[15] = 100;
 			seed[16] = 0;
 			seed[17] = 0;
+			// 频偏的出厂种子是 0，真正进新格子时由 CreateBandModeSeed 换成当前值，
+			// 这里保持确定性，别让这个静态函数去读运行期配置。
+			seed[18] = 0;
 			return MainForm.NormalizeModeState(seed, mode);
 		}
 
@@ -4931,6 +4936,12 @@ namespace SDRSharp
 			{
 				normalized[17] = Utils.GetBooleanSetting("agcHang", false) ? 1 : 0;
 			}
+			if (state == null || state.Length <= 18)
+			{
+				// 旧配置只有 18 项时的迁移：那时频偏还是全机一份，就按读到的那个数填，
+				// 用户升级后第一耳朵听到的校正值和升级前一模一样。
+				normalized[18] = MainForm.NormalizePpm(Utils.GetIntSetting(MainForm.PpmSettingKey, 0));
+			}
 			return normalized;
 		}
 
@@ -4975,6 +4986,9 @@ namespace SDRSharp
 		private int[] CreateBandModeSeed(int index, DetectorType mode)
 		{
 			int[] seed = MainForm.GetDefaultModeStateSeed(mode);
+			// 这一格从没用过：频偏不从 0 起步，而是继承当前正在用的值。
+			// 否则每进一个新波段校正就归零，用户得凭听感从零再找一遍——这是最贵的操作。
+			seed[18] = MainForm.NormalizePpm(this._ppmCorrection);
 			if (index >= 0 && index < MainForm._bandPresets.Length)
 			{
 				MainForm.BandPreset band = MainForm._bandPresets[index];
@@ -5046,6 +5060,9 @@ namespace SDRSharp
 				return;
 			}
 			int[] targetState = this.GetBandModeState(index, targetMode);
+			// 记下切换前的频偏，播报时才能说清"为什么声音变了"。
+			// 必须取在 SelectModeRadioButton 之前：那一步就会把新格子的值装上。
+			int ppmBefore = this._ppmCorrection;
 			int previousBandIndex = this._activeBandIndex;
 			bool suppressBandConstraint = this._suppressBandConstraint;
 			bool suppressModeBandwidthEnforce = this._suppressModeBandwidthEnforce;
@@ -5113,7 +5130,7 @@ namespace SDRSharp
 			// 和快捷键切模式共用同一份文本：波段名，频率，模式，带宽，关键参数。
 			// 参数刚刚由 SetModeState(targetState) 整份应用过，念的就是生效的那一份。
 			// 波段名前面不再加“波段”二字，念起来更短。
-			string text = this.BuildBandModeStateText();
+			string text = this.AppendPpmChangeText(this.BuildBandModeStateText(), ppmBefore);
 			if (actualFrequency != band.MinimumFrequency)
 			{
 				text += "，已按设备范围调整";
@@ -5644,7 +5661,7 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 解析一条设置快照。旧版 12 项和当前 18 项都接受；旧版缺的末尾字段
+		/// 解析一条设置快照。旧版 12 项到当前 19 项都接受；旧版缺的末尾字段
 		/// 按目标模式补齐默认值，不能因为升级丢失整条收藏或波段参数。
 		/// </summary>
 		private static int[] ParseFavoriteState(string token, DetectorType mode)
@@ -5969,6 +5986,7 @@ namespace SDRSharp
 			long target = station.Frequency;
 			DetectorType modeBeforeJump = this._vfo.DetectorType;
 			int bandBeforeJump = this._activeBandIndex;
+			int ppmBeforeJump = this._ppmCorrection;
 			// 收藏可能落在别的波段。顺序必须是「先落频率、再切模式、最后补波段归属」：
 			// 先落频率，是因为 ConstrainFrequencyForActiveBand 会把跨波段的目标改写成
 			// 当前波段下限（实测 88.794 兆被改成 526.5 千赫，等于按了没反应），
@@ -6041,6 +6059,7 @@ namespace SDRSharp
 			DetectorType actualMode = this._vfo.DetectorType;
 			bool frequencyChanged = actual != current;
 			string text = "第 " + (index + 1) + " 个收藏，共 " + count + " 个，" + this._accessibilityAnnouncer.FormatFrequency(actual) + "，" + this.DescribeDetectorType(actualMode);
+			text = this.AppendPpmChangeText(text, ppmBeforeJump);
 			if (stateRestored)
 			{
 				text += "，带宽 " + MainForm.FormatBandwidth(this.FilterBandwidth);
@@ -6962,7 +6981,7 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// Ctrl+F2：把当前波段、当前解调模式自己的全部 18 项逐项念一遍。
+		/// Ctrl+F2：把当前波段、当前解调模式自己的全部 19 项逐项念一遍。
 		/// 数据取自这个"波段 × 模式"格子里存的那一份，念之前先把屏幕实时值同步进去，
 		/// 所以听到的就是下次进这个波段会恢复的值。
 		/// </summary>
@@ -7007,6 +7026,10 @@ namespace SDRSharp
 			{
 				stringBuilder.Append("，").Append(MainForm.FormatCwTone(state[5]));
 			}
+			// 频偏也是这一格的一部分，不念出来就等于"完整参数"缺了一项。
+			// 旧快照没有第 19 项时退回当前实际在用的值，不念一个假的 0。
+			int detailPpm = (state.Length > 18) ? state[18] : this._ppmCorrection;
+			stringBuilder.Append("，频率校正 ").Append((detailPpm == 0) ? "0，未启用" : (detailPpm + " ppm"));
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 		}
 
@@ -7509,13 +7532,14 @@ namespace SDRSharp
 			text += "自动增益参数：Ctrl 加 Shift 加 F6 增大阈值，加 F7 减小阈值，每次五；加 F8 增大衰减时间，加 F9 减小衰减时间，每次五十毫秒；加 F11 增大斜率，加 F12 减小斜率，每次一。要更细就按 Shift 加同一个键：阈值每次一，衰减每次十毫秒。";
 			text += "自动增益阈值念出来的数只是界面刻度，减六十才是真正的判定门限，单位是分贝满刻度。";
 			text += "滤波器阶数：Ctrl 加 Shift 加 T 增大，加 Y 减小，每次一百阶；要更细就按 Shift 加同一个键，每次十阶。阶数越大滤波越陡，也越费处理器。";
-		text += "解调细节开关：Ctrl 加 Shift 加 O 开关 FM 立体声，只在 WFM 下有效；加 B 循环切换滤波器窗类型，会念出名称；加 H 开关同步检波，AM、DSB、USB、LSB 可用；加 Z 开关抗衰落，要先开同步检波，并且只在 AM 或 DSB 下有效；加 M 静音或取消静音。";
-		text += "频率校正：Ctrl 加 Shift 加 P 增大，加 V 减小，每次五 ppm；按住 Shift 再按同一个键是精调，每次一 ppm。加 F 只念当前值，加 0 归零；只按 Shift 加 0 也能归零。这个值是补晶振误差的，设了之后硬件收到的频率会挪动，显示频率不变；调完声音反而更差，就往反方向调。";
+			text += "解调细节开关：Ctrl 加 Shift 加 O 开关 FM 立体声，只在 WFM 下有效；加 B 循环切换滤波器窗类型，会念出名称；加 H 开关同步检波，AM、DSB、USB、LSB 可用；加 Z 开关抗衰落，要先开同步检波，并且只在 AM 或 DSB 下有效；加 M 静音或取消静音。";
+			text += "频率校正：Ctrl 加 Shift 加 P 增大，加 V 减小，每次五 ppm；按住 Shift 再按同一个键是精调，每次一 ppm。加 F 只念当前值，加 0 归零；只按 Shift 加 0 也能归零。这个值是补晶振误差的，设了之后硬件收到的频率会挪动，显示频率不变；调完声音反而更差，就往反方向调。这个值和带宽、静噪一样按波段按模式各记一份，换波段会自动换成那一段存的数；某一段第一次用时从你上一次设的值起步，不会归零。";
+			text += "Ctrl 加 Shift 加 F2 念本波段本模式保存的完整参数：带宽、滤波器阶数、静噪、自动增益、频率校正，换波段前想核对一遍时用。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
-			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
+			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪、自动增益和频率校正等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
 			text += "收藏电台：Ctrl 加 Shift 加 S 收藏当前频率，同时记下当前解调模式和带宽静噪等设置；Ctrl 加 Shift 加 Delete 删除当前频率的收藏；Ctrl 加 Shift 加逗号回上一个收藏，加句号到下一个收藏，跳过去会自动切回当时的模式和设置。在同一频率上改完设置再按一次 S 就是更新这条收藏。收藏存在程序目录的收藏电台文件夹里，是一个能用记事本打开的文本文件，整个程序目录拷到别的电脑，收藏也跟着过去。";
-			text += "Ctrl 加 R 开始或停止录音，把解调后的声音存成 wav 文件，录音期间调音量不影响文件内容。停止接收、换带宽或换模式导致采样率变化、达到录音时长上限、磁盘快满，四种情况都会自动停止并说明原因。";
+			text += "Ctrl 加 R 开始或停止录音，把解调后的声音存成 wav 文件，录音期间调音量不影响文件内容。停止接收、换带宽或换模式导致采样率变化、达到录音时长上限、磁盘快满、关闭程序，五种情况都会自动停止并说明原因；关闭程序时也会先把文件收尾保存，不会留下半截。";
 			text += "Shift 加 R 打开录音文件夹。文件就在程序目录的录音文件夹里，跟着软件走，整个程序目录搬到别处录音也还在；文件名带时间、频率和解调模式，例如 SDR-20261126-194012-145.500MHz-AM.wav。";
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
@@ -8160,6 +8184,13 @@ namespace SDRSharp
 		private void MainForm_Closing(object sender, CancelEventArgs e)
 		{
 			this._terminated = true;
+			// 关窗时先把录音收尾。不收的话 .part 永远留在磁盘上：录音不在列表里，
+			// 也播不出来，用户以为录上了，其实那段声音再也找不回来。
+			// 放在停流之前，是让音频回调先停、写线程再把队列写完，两边顺序不打架。
+			if (this._audioRecorder != null)
+			{
+				this.StopRecordingAndAnnounce("程序正在关闭");
+			}
 			this._streamControl.Stop();
 			this._fftEvent.Set();
 			if (this._frontendController != null)
@@ -9599,6 +9630,8 @@ namespace SDRSharp
 			{
 				this._suppressBandwidthSync = suppressBandwidthSync;
 			}
+			// 模式切换也会换一格，频偏可能跟着变；先记下来，播报时补一句。
+			int ppmBeforeMode = this._ppmCorrection;
 			int[] modeState = null;
 			if (this._bandStateApplicationIndex >= 0)
 			{
@@ -9646,7 +9679,8 @@ namespace SDRSharp
 					// 用它当判据会让这次切换一声不响。
 					if (this._vfo.DetectorType == announceMode)
 					{
-						this._accessibilityAnnouncer.Announce(this.BuildModeSwitchText(announceChanged), false);
+						this._accessibilityAnnouncer.Announce(
+							this.AppendPpmChangeText(this.BuildModeSwitchText(announceChanged), ppmBeforeMode), false);
 					}
 				}));
 			}
@@ -10027,7 +10061,8 @@ namespace SDRSharp
 				this.AgcThreshold,
 				this.AgcDecay,
 				this.AgcSlope,
-				this.agcUseHangCheckBox.Checked ? 1 : 0
+				this.agcUseHangCheckBox.Checked ? 1 : 0,
+				this._ppmCorrection
 			};
 		}
 
@@ -10072,6 +10107,12 @@ namespace SDRSharp
 				this.agcSlopeNumericUpDown_ValueChanged(null, null);
 				this.agcUseHangCheckBox.Checked = (state[17] == 1);
 				this.agcUseHangCheckBox_CheckedChanged(null, null);
+				// 频偏跟着这一格一起恢复。这里只改字段、不播报也不写全局键：
+				// 它是"恢复"，不是"用户刚设了一个新值"，调谐线程下一轮自然按新值下发。
+				if (state.Length > 18)
+				{
+					this.RestorePpmCorrection(state[18]);
+				}
 			}
 			finally
 			{

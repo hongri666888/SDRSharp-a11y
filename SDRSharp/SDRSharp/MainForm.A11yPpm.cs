@@ -29,6 +29,12 @@ namespace SDRSharp
 		// int 赋值本身是原子的，volatile 只是防止读被提到循环外面。
 		private volatile int _ppmCorrection = MainForm.NormalizePpm(SDRSharp.Radio.Utils.GetIntSetting(MainForm.PpmSettingKey, 0));
 
+		// 撞墙播报防抖，与自动增益、滤波器阶数同一套：按住键时系统每 30 毫秒补一次，
+		// 不压一下就是每秒十几次「已达最大」，把别的声音全盖住。
+		private const int PpmWallRepeatMs = 800;
+		private string _ppmWallKey;
+		private DateTime _ppmWallAt;
+
 		private static int NormalizePpm(int value)
 		{
 			if (value > MainForm.PpmLimit)
@@ -78,6 +84,47 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 波段切换、模式切换、收藏跳转时，把这一格自己的频偏装回去。
+		/// 只改字段：不播报、不写全局键、不写格子。
+		/// 调谐线程每毫秒比一次"已下发的频率"，字段一变下一轮就按新值重发，不用额外叫醒它；
+		/// 写全局键会把"种子"污染成这个波段的私有值，别的波段再继承就串了。
+		/// </summary>
+		private void RestorePpmCorrection(int value)
+		{
+			value = MainForm.NormalizePpm(value);
+			if (value == this._ppmCorrection)
+			{
+				return;
+			}
+			this._ppmCorrection = value;
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				// 两个波段号都打：切换半途时 _activeBandIndex 还是旧值，真正被恢复的那一格
+				// 由 _bandStateApplicationIndex 指定。只看 band 会把 24 的值误读成 23 的。
+				this._accessibilityAnnouncer.Diag("PPM RESTORE value=" + value
+					+ " band=" + this._activeBandIndex
+					+ " applyBand=" + this._bandStateApplicationIndex
+					+ " mode=" + ((this._vfo == null) ? "null" : this._vfo.DetectorType.ToString())
+					+ " freq=" + this.Frequency);
+			}
+		}
+
+		/// <summary>
+		/// 切波段或跳收藏后，如果频偏跟着这一格变了，补一句说明。
+		/// 不补的话，用户只会听到声音突然变好或变差，却不知道为什么——
+		/// 而这恰恰是全套参数里对听感影响最直接的一个。
+		/// </summary>
+		private string AppendPpmChangeText(string text, int before)
+		{
+			int now = this._ppmCorrection;
+			if (now == before)
+			{
+				return text;
+			}
+			return text + ((now == 0) ? "，频率校正归零" : ("，频率校正 " + now + " ppm"));
+		}
+
+		/// <summary>
 		/// 只念不改。换设备或者隔天回来，忘了上次设了多少时用。
 		/// </summary>
 		private void AnnouncePpmCorrection()
@@ -111,8 +158,18 @@ namespace SDRSharp
 				this._ppmCorrection = value;
 				try
 				{
-					// 落盘失败不影响本次运行，最多下次启动回到旧值。
+					// 全局键仍然写，但身份变了：从"唯一的一份值"变成"新格子的种子"。
+					// 哪个波段哪个模式头一回用，就从这里起步，不用凭听感从零再找。
 					SDRSharp.Radio.Utils.SaveSetting(MainForm.PpmSettingKey, value);
+				}
+				catch
+				{
+				}
+				try
+				{
+					// 同时写进"本波段本模式"自己的格子，和带宽、静噪、AGC 走同一条路。
+					// 没有活动波段时这个调用会自己返回，那就只有全局种子记下了这次调整。
+					this.SaveCurrentBandState();
 				}
 				catch
 				{
@@ -135,9 +192,26 @@ namespace SDRSharp
 			{
 				long frequency = this.Frequency;
 				long shift = (long)Math.Round((double)frequency * (double)Math.Abs(value) / 1000000.0);
-				this._accessibilityAnnouncer.Diag("SHORTCUT PPM value=" + value + " from=" + before + " freq=" + frequency + " shift=" + shift + " hw=" + this.ApplyPpmCorrection(frequency));
+				this._accessibilityAnnouncer.Diag("SHORTCUT PPM value=" + value + " from=" + before + " band=" + this._activeBandIndex + " mode=" + (this._vfo == null ? "null" : this._vfo.DetectorType.ToString()) + " freq=" + frequency + " shift=" + shift + " hw=" + this.ApplyPpmCorrection(frequency));
 			}
-			this._accessibilityAnnouncer.Announce(text, false);
+			if (atWall)
+			{
+				string wallKey = "ppm:" + value;
+				bool repeated = (this._ppmWallKey == wallKey)
+					&& ((DateTime.Now - this._ppmWallAt).TotalMilliseconds < (double)MainForm.PpmWallRepeatMs);
+				this._ppmWallKey = wallKey;
+				this._ppmWallAt = DateTime.Now;
+				if (repeated)
+				{
+					return;
+				}
+			}
+			else
+			{
+				this._ppmWallKey = null;
+			}
+			// 走防抖通道，和自动增益、滤波器阶数一致：首按立刻出声，连按只念最终值。
+			this._accessibilityAnnouncer.Announce(text, true);
 		}
 
 		private string BuildPpmText(int ppm)
