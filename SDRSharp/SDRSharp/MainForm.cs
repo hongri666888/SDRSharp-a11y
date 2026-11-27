@@ -7533,7 +7533,7 @@ namespace SDRSharp
 			text += "自动增益阈值念出来的数只是界面刻度，减六十才是真正的判定门限，单位是分贝满刻度。";
 			text += "滤波器阶数：Ctrl 加 Shift 加 T 增大，加 Y 减小，每次一百阶；要更细就按 Shift 加同一个键，每次十阶。阶数越大滤波越陡，也越费处理器。";
 			text += "解调细节开关：Ctrl 加 Shift 加 O 开关 FM 立体声，只在 WFM 下有效；加 B 循环切换滤波器窗类型，会念出名称；加 H 开关同步检波，AM、DSB、USB、LSB 可用；加 Z 开关抗衰落，要先开同步检波，并且只在 AM 或 DSB 下有效；加 M 静音或取消静音。";
-			text += "频率校正：Ctrl 加 Shift 加 P 增大，加 V 减小，每次五 ppm；按住 Shift 再按同一个键是精调，每次一 ppm。加 F 只念当前值，加 0 归零；只按 Shift 加 0 也能归零。这个值是补晶振误差的，设了之后硬件收到的频率会挪动，显示频率不变；调完声音反而更差，就往反方向调。这个值和带宽、静噪一样按波段按模式各记一份，换波段会自动换成那一段存的数；某一段第一次用时从你上一次设的值起步，不会归零。";
+			text += "频率校正：Ctrl 加 Shift 加 P 增大，加 V 减小，每次五 ppm；按住 Shift 再按同一个键是精调，每次一 ppm。加 F 只念当前值，加 0 归零；只按 Shift 加 0 也能归零。这个值是补晶振误差的，设了之后硬件收到的频率会挪动，显示频率不变；调完声音反而更差，就往反方向调。这个值和带宽、静噪一样按波段按模式各记一份，换波段会自动换成那一段存的数；某一段第一次用时从你上一次设的值起步，不会归零。程序启动时会念一次当前生效的值，不用先按键确认。";
 			text += "Ctrl 加 Shift 加 F2 念本波段本模式保存的完整参数：带宽、滤波器阶数、静噪、自动增益、频率校正，换波段前想核对一遍时用。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
@@ -8059,6 +8059,9 @@ namespace SDRSharp
 			}
 			if (!Utils.GetBooleanSetting("A11y.AutoStart", true))
 			{
+				// 不开流就不会有"已开始接收"那句，频偏在这里单独念一次，
+				// 否则关掉自动接收的用户永远听不到这个值。
+				this.AnnounceStartupPpmCorrection();
 				return;
 			}
 			if (this._streamControl == null || this._streamControl.IsPlaying)
@@ -8121,6 +8124,13 @@ namespace SDRSharp
 			}
 			catch (Exception)
 			{
+			}
+			// 频偏没有任何界面指示，并进"已开始接收"这一句最省事：
+			// 不多一段语音，也不和别的内容抢话。值为 0 时不念。
+			string startupPpmText = this.BuildStartupPpmText();
+			if (startupPpmText != null)
+			{
+				text = text + "，" + startupPpmText;
 			}
 			this._accessibilityAnnouncer.Announce(text, false);
 		}

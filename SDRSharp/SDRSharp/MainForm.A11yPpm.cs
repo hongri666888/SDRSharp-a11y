@@ -214,6 +214,44 @@ namespace SDRSharp
 			this._accessibilityAnnouncer.Announce(text, true);
 		}
 
+		/// <summary>
+		/// 启动时念一次当前频偏。它没有任何界面指示，不念的话，用户只能
+		/// 靠"声音好像有点偏"去猜，或者按 Ctrl 加 Shift 加 F 才知道。
+		/// 措辞故意不带位移量：启动频率还不是用户要听的那个，算了也是误导。
+		/// 值为 0 时返回 null，调用方据此跳过——多数人不设校正，
+		/// 每次启动都念一句"未启用"只是噪声。
+		/// </summary>
+		private string BuildStartupPpmText()
+		{
+			int value = this._ppmCorrection;
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				// 不打 freq：启动这一秒 vfoFrequencyEdit 可能还没建好，
+				// 而且这时的频率是默认值，对排查没有参考价值。
+				this._accessibilityAnnouncer.Diag("STARTUP PPM value=" + value
+					+ " band=" + this._activeBandIndex
+					+ " mode=" + ((this._vfo == null) ? "null" : this._vfo.DetectorType.ToString()));
+			}
+			return (value == 0) ? null : ("频率校正 " + value + " ppm");
+		}
+
+		/// <summary>
+		/// 不开流的时候没有"已开始接收"那一句，频偏就在这里单独念。
+		/// </summary>
+		private void AnnounceStartupPpmCorrection()
+		{
+			if (this._accessibilityAnnouncer == null)
+			{
+				return;
+			}
+			string ppmText = this.BuildStartupPpmText();
+			if (ppmText == null)
+			{
+				return;
+			}
+			this._accessibilityAnnouncer.Announce(ppmText, false);
+		}
+
 		private string BuildPpmText(int ppm)
 		{
 			if (ppm == 0)
