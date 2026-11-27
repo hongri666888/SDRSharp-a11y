@@ -4390,8 +4390,10 @@ namespace SDRSharp
 			// 前放增益不进这一组：设备增益是离散档位，TryAdjustGain 只能按档走，没有更细的台阶。
 			if (fineGroup)
 			{
-				// 信号列表打开时方向键归列表导航：在列表里按 Shift 加方向键，意图几乎一定是走动。
-				if (this._signalListActive
+				// 三个列表打开时方向键都归列表导航：在列表里按 Shift 加方向键，意图几乎一定是走动。
+				// 原来只判信号列表，录音列表和收藏列表里按 Shift 加方向键会去调频率——
+				// 想翻下一条却把台调走了。三者行为一致，才是可预期的。
+				if ((this._signalListActive || this._recordingListActive || this._favoriteListActive)
 					&& (key == Keys.Up || key == Keys.Down || key == Keys.Home || key == Keys.End))
 				{
 					return false;

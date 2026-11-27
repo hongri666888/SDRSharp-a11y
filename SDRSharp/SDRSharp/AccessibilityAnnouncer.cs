@@ -350,6 +350,10 @@ namespace SDRSharp
 		{
 			this._debounceTimer.Stop();
 			this._pendingText = null;
+			// AnnounceDelayed 会把 Interval 临时改成延迟值（300 毫秒）。
+			// 这里不还原的话，被取消的那次延迟播报会把这个值留下，
+			// 之后每一次防抖播报都按延迟值等待，而不是配置里的防抖窗口。
+			this._debounceTimer.Interval = (this._debounceMs > 0) ? this._debounceMs : 1;
 		}
 
 		private void DebounceTimer_Tick(object sender, EventArgs e)
