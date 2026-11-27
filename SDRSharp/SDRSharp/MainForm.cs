@@ -4289,6 +4289,23 @@ namespace SDRSharp
 					case Keys.Y:
 						this.AdjustFilterOrderForKeyboard(-1, false);
 						return true;
+					// 解调细节五个开关，原来只能 Tab 到复选框按空格。键位全部核过是空的：
+					// M 静音、O 立体声、B 窗类型、H 同步检波、Z 抗衰落。
+					case Keys.M:
+						this.ToggleMuteForKeyboard();
+						return true;
+					case Keys.O:
+						this.ToggleFmStereoForKeyboard();
+						return true;
+					case Keys.B:
+						this.CycleFilterTypeForKeyboard();
+						return true;
+					case Keys.H:
+						this.ToggleLockCarrierForKeyboard();
+						return true;
+					case Keys.Z:
+						this.ToggleAntiFadingForKeyboard();
+						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
 						return true;
@@ -7464,6 +7481,7 @@ namespace SDRSharp
 			text += "自动增益参数：Ctrl 加 Shift 加 F6 增大阈值，加 F7 减小阈值，每次五；加 F8 增大衰减时间，加 F9 减小衰减时间，每次五十毫秒；加 F11 增大斜率，加 F12 减小斜率，每次一。要更细就按 Shift 加同一个键：阈值每次一，衰减每次十毫秒。";
 			text += "自动增益阈值念出来的数只是界面刻度，减六十才是真正的判定门限，单位是分贝满刻度。";
 			text += "滤波器阶数：Ctrl 加 Shift 加 T 增大，加 Y 减小，每次一百阶；要更细就按 Shift 加同一个键，每次十阶。阶数越大滤波越陡，也越费处理器。";
+		text += "解调细节开关：Ctrl 加 Shift 加 O 开关 FM 立体声，只在 WFM 下有效；加 B 循环切换滤波器窗类型，会念出名称；加 H 开关同步检波，AM、DSB、USB、LSB 可用；加 Z 开关抗衰落，要先开同步检波，并且只在 AM 或 DSB 下有效；加 M 静音或取消静音。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
