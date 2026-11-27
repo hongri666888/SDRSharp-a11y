@@ -4306,6 +4306,22 @@ namespace SDRSharp
 					case Keys.Z:
 						this.ToggleAntiFadingForKeyboard();
 						return true;
+					// 频率校正（PPM）：P 增大、V 减小、F 只念当前值、0 归零。
+					// 调的是"发给硬件的那个数"，属于粗调；一 ppm 的精调落在 Shift 组。
+					// 四个键在全部 switch 块里此前零占用（P/V/F/D0 全仓无裸用）。
+					case Keys.P:
+						this.AdjustPpmCorrectionForKeyboard(1, false);
+						return true;
+					case Keys.V:
+						this.AdjustPpmCorrectionForKeyboard(-1, false);
+						return true;
+					case Keys.F:
+						this.AnnouncePpmCorrection();
+						return true;
+					case Keys.D0:
+					case Keys.NumPad0:
+						this.ResetPpmCorrectionForKeyboard();
+						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
 						return true;
@@ -4415,6 +4431,18 @@ namespace SDRSharp
 						return true;
 					case Keys.F12:
 						this.AdjustAgcSlopeForKeyboard(-1, true);
+						return true;
+					// 频率校正精调：一 ppm 一档，够把残余误差压到几十赫兹。
+					case Keys.P:
+						this.AdjustPpmCorrectionForKeyboard(1, true);
+						return true;
+					case Keys.V:
+						this.AdjustPpmCorrectionForKeyboard(-1, true);
+						return true;
+					// 只按 Shift 加 0 也归零：实际测试时大家都是先试这个组合。
+					case Keys.D0:
+					case Keys.NumPad0:
+						this.ResetPpmCorrectionForKeyboard();
 						return true;
 					// 打开录音目录：取 R，和 Ctrl 加 R 录音同一个字母，一个管录、一个管找。
 					// 这里没有 r 的其他用途，Ctrl 加 Shift 加 R 则留给切 RAW 解调。
@@ -7482,6 +7510,7 @@ namespace SDRSharp
 			text += "自动增益阈值念出来的数只是界面刻度，减六十才是真正的判定门限，单位是分贝满刻度。";
 			text += "滤波器阶数：Ctrl 加 Shift 加 T 增大，加 Y 减小，每次一百阶；要更细就按 Shift 加同一个键，每次十阶。阶数越大滤波越陡，也越费处理器。";
 		text += "解调细节开关：Ctrl 加 Shift 加 O 开关 FM 立体声，只在 WFM 下有效；加 B 循环切换滤波器窗类型，会念出名称；加 H 开关同步检波，AM、DSB、USB、LSB 可用；加 Z 开关抗衰落，要先开同步检波，并且只在 AM 或 DSB 下有效；加 M 静音或取消静音。";
+		text += "频率校正：Ctrl 加 Shift 加 P 增大，加 V 减小，每次五 ppm；按住 Shift 再按同一个键是精调，每次一 ppm。加 F 只念当前值，加 0 归零；只按 Shift 加 0 也能归零。这个值是补晶振误差的，设了之后硬件收到的频率会挪动，显示频率不变；调完声音反而更差，就往反方向调。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪和自动增益等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
@@ -9290,6 +9319,9 @@ namespace SDRSharp
 				long num = Interlocked.Read(ref this._centerFrequency) + this._ifOffset;
 				long num2 = Interlocked.Read(ref this._frequencyShift);
 				long num3 = num - num2;
+				// PPM 校正只改这一个数：_centerFrequency 不动，所以显示频率、
+				// 频谱刻度、VFO 偏移、抄收记录全部留在真频率上。
+				num3 = this.ApplyPpmCorrection(num3);
 				IFrontendController frontendController = this._frontendController;
 				ITunableSource tunableSource = frontendController as ITunableSource;
 				if (tunableSource != null && this._frequencySet != num3)

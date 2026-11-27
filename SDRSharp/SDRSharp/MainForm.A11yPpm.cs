@@ -1,0 +1,176 @@
+using System;
+
+namespace SDRSharp
+{
+	public partial class MainForm
+	{
+		// PPM 频率校正：整套逻辑都在应用层，SDRSharp.RTLSDR 与 rtlsdr.dll 一行未动。
+		//
+		// 原理：晶振有相对误差 e 时，硬件实际收到的中心频率是指令值乘 (1 + e)。
+		// 想让实际落点等于真频率，就得把指令值除以 (1 + e)，也就是往下压。
+		// 这么做的关键好处是软件侧的 _centerFrequency 仍是真频率：频谱刻度、VFO 偏移、
+		// 抄收频率全部保持正确，只有"发给硬件的那个数"变了。
+		// 残余误差只剩二阶项 e 的平方：30 ppm 在 100 兆赫上是 0.09 赫兹，可以忽略。
+		//
+		// 与驱动层方案 rtlsdr_set_freq_correction 的差别：
+		//   本方案不读硬件回执，不知道自己有没有设成功；但也不需要重开设备，
+		//   改值即时生效，出错也不会把设备弄成打不开的状态。
+		private const int PpmCoarseStep = 5;
+
+		private const int PpmFineStep = 1;
+
+		// 晶振误差实测很少超过一百 ppm；上限留三百，够覆盖极端板子，
+		// 又不至于误按几下就把接收频率挪到听不见的地方。
+		private const int PpmLimit = 300;
+
+		private const string PpmSettingKey = "A11y.PpmCorrection";
+
+		// 两个线程共用：界面线程写，调谐线程每秒读很多次。
+		// int 赋值本身是原子的，volatile 只是防止读被提到循环外面。
+		private volatile int _ppmCorrection = MainForm.NormalizePpm(SDRSharp.Radio.Utils.GetIntSetting(MainForm.PpmSettingKey, 0));
+
+		private static int NormalizePpm(int value)
+		{
+			if (value > MainForm.PpmLimit)
+			{
+				return MainForm.PpmLimit;
+			}
+			if (value < -MainForm.PpmLimit)
+			{
+				return -MainForm.PpmLimit;
+			}
+			return value;
+		}
+
+		/// <summary>
+		/// 真频率换算成发给硬件的频率。调谐线程每轮调用一次。
+		/// 校正值为 0 时原样返回，连一次浮点运算都不做，
+		/// 保证"没开校正"时的行为与改动前逐位一致。
+		/// </summary>
+		private long ApplyPpmCorrection(long hardwareFrequency)
+		{
+			int ppm = this._ppmCorrection;
+			if (ppm == 0 || hardwareFrequency == 0L)
+			{
+				return hardwareFrequency;
+			}
+			return (long)Math.Round((double)hardwareFrequency * 1000000.0 / (1000000.0 + (double)ppm));
+		}
+
+		/// <summary>
+		/// Ctrl 加 Shift 组粗调一次五 ppm，Shift 组精调一次一 ppm。
+		/// 每按一次都念出新的校正值，以及它在当前频点上的等效位移：
+		/// 这个值的对错只能靠"调完听感变好还是变差"来判断，
+		/// 不给具体数字就没法判断方向。
+		/// </summary>
+		private void AdjustPpmCorrectionForKeyboard(int direction, bool fine)
+		{
+			int step = fine ? MainForm.PpmFineStep : MainForm.PpmCoarseStep;
+			int current = this._ppmCorrection;
+			int next = MainForm.NormalizePpm(current + direction * step);
+			bool atWall = (next == current);
+			this.SetPpmCorrection(next, atWall);
+		}
+
+		private void ResetPpmCorrectionForKeyboard()
+		{
+			this.SetPpmCorrection(0, false);
+		}
+
+		/// <summary>
+		/// 只念不改。换设备或者隔天回来，忘了上次设了多少时用。
+		/// </summary>
+		private void AnnouncePpmCorrection()
+		{
+			string text = this.BuildPpmText(this._ppmCorrection);
+			// 设备对话框里还有一份 ppm，走的是驱动层 rtlsdr_set_freq_correction，
+			// 两份同时非零会叠加。只在这一处提醒，不改它的值，也不在启动时啰嗦。
+			int driverPpm = SDRSharp.Radio.Utils.GetIntSetting("rtl.frequencyCorrection", 0);
+			if (driverPpm != 0)
+			{
+				text += "。注意设备对话框里还设着 " + driverPpm + " ppm，两边会叠加，只该用一个";
+			}
+			string hint = this.OnceHint("ppm-help", "。方向靠试：调完声音更差就按 Ctrl 加 Shift 加 V 往反方向走");
+			if (hint != null)
+			{
+				text += hint;
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT PPM read value=" + this._ppmCorrection);
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		private void SetPpmCorrection(int value, bool atWall)
+		{
+			value = MainForm.NormalizePpm(value);
+			int before = this._ppmCorrection;
+			if (value != before)
+			{
+				this._ppmCorrection = value;
+				try
+				{
+					// 落盘失败不影响本次运行，最多下次启动回到旧值。
+					SDRSharp.Radio.Utils.SaveSetting(MainForm.PpmSettingKey, value);
+				}
+				catch
+				{
+				}
+			}
+			string text = this.BuildPpmText(value);
+			if (atWall)
+			{
+				text += (value >= MainForm.PpmLimit) ? "，已达最大" : "，已达最小";
+			}
+			else if (value != 0)
+			{
+				string hint = this.OnceHint("ppm-help", "。方向靠试：调完声音更差就按 Ctrl 加 Shift 加 V 往反方向走");
+				if (hint != null)
+				{
+					text += hint;
+				}
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				long frequency = this.Frequency;
+				long shift = (long)Math.Round((double)frequency * (double)Math.Abs(value) / 1000000.0);
+				this._accessibilityAnnouncer.Diag("SHORTCUT PPM value=" + value + " from=" + before + " freq=" + frequency + " shift=" + shift + " hw=" + this.ApplyPpmCorrection(frequency));
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		private string BuildPpmText(int ppm)
+		{
+			if (ppm == 0)
+			{
+				return "频率校正 0 ppm，未启用，硬件按原频率下发";
+			}
+			long frequency = this.Frequency;
+			long shift = (long)Math.Round((double)frequency * (double)Math.Abs(ppm) / 1000000.0);
+			string direction = (ppm > 0) ? "下压 " : "上抬 ";
+			return "频率校正 " + ppm + " ppm，硬件指令" + direction + MainForm.FormatPpmShift(shift);
+		}
+
+		private static string FormatPpmShift(long offsetHz)
+		{
+			// 十千赫以内保留一位小数。五 ppm 一档时位移量相差三四百赫兹，
+			// 取整到千赫会把相邻两档念成同一个数，听不出来自己按了几下。
+			long abs = Math.Abs(offsetHz);
+			if (abs >= 10000L)
+			{
+				return ((abs + 500L) / 1000L) + " 千赫";
+			}
+			if (abs >= 1000L)
+			{
+				long tenth = (abs + 50L) / 100L;
+				if (tenth % 10L == 0L)
+				{
+					return (tenth / 10L) + " 千赫";
+				}
+				return (tenth / 10L) + "点" + (tenth % 10L) + " 千赫";
+			}
+			return abs + " 赫兹";
+		}
+	}
+}

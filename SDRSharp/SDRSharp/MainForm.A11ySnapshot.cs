@@ -97,6 +97,17 @@ namespace SDRSharp
 			builder.Append("解调：").Append(this.DescribeDemodulator()).Append("\r\n");
 			builder.Append("\r\n");
 
+			// 频率校正是全局设置，不属于任何波段；不写进快照的话，
+			// 事后照着文件逐条调回去时会漏掉它，频率怎么调都对不准。
+			builder.Append("[频率校正]\r\n");
+			builder.Append("PPM：").Append(this._ppmCorrection).Append("\r\n");
+			if (this._ppmCorrection != 0)
+			{
+				long shift = (long)Math.Round((double)this.Frequency * (double)Math.Abs(this._ppmCorrection) / 1000000.0);
+				builder.Append("硬件位移：").Append(this._ppmCorrection > 0 ? "下压 " : "上抬 ").Append(MainForm.FormatPpmShift(shift)).Append("\r\n");
+			}
+			builder.Append("\r\n");
+
 			builder.Append("[滤波器]\r\n");
 			builder.Append("类型：").Append(this.DescribeFilterTypeName(state[2])).Append("\r\n");
 			builder.Append("阶数：").Append(state[1]).Append("\r\n");
