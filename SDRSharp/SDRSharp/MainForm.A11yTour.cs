@@ -26,10 +26,10 @@ namespace SDRSharp
 		//       显示带宽的零点八五倍，强台常在边缘，所以停留必须自己把 VFO 挪到峰上。
 
 		/// <summary>
-		/// 每个信号停留多少秒。短波台报呼号常在三十到六十秒一次，
-		/// 三十秒有概率卡在两次报呼号中间。要改只改这里，别的地方全都是引用它。
+		/// 每个信号停留多少秒。十五秒是在“听清一轮”和“别耗太久”之间取中：
+		/// 二十多个信号的波段，三十秒要十几分钟，十五秒砍到七分半。改只改这里，别处全是引用。
 		/// </summary>
-		private const int TourStaySeconds = 30;
+		private const int TourStaySeconds = 15;
 
 		/// <summary>巡听定时器间隔。只用来判超时和检测手动调频，一百毫秒足够，不必像扫描那样二十毫秒。</summary>
 		private const int TourTickMs = 100;
@@ -251,7 +251,7 @@ namespace SDRSharp
 			this._tourLevels = levels;
 		}
 
-		/// <summary>停在当前这一个台，重新起三十秒计时。action 只用于日志（stay / next / prev）。</summary>
+		/// <summary>停在当前这一个台，重新起 TourStaySeconds 秒计时。action 只用于日志（stay / next / prev）。</summary>
 		private void BeginTourStop(string action)
 		{
 			if (!this._tourListening || this._tourIndex < 0 || this._tourIndex >= this._tourFrequencies.Length)
@@ -325,7 +325,7 @@ namespace SDRSharp
 			this.StopListenTour(true, true, "done");
 		}
 
-		/// <summary>往回走一个。已经第一个了就说明一声，不重开计时 —— 重开等于把三十秒重来一遍，人会以为按错了。</summary>
+		/// <summary>往回走一个。已经第一个了就说明一声，不重开计时 —— 重开等于把停留时间重来一遍，人会以为按错了。</summary>
 		private void TourPrevious()
 		{
 			if (this._tourIndex <= 0)
@@ -345,7 +345,7 @@ namespace SDRSharp
 				return;
 			}
 			// 打开了列表或读屏区，说明他想用键盘翻东西，巡听立刻让位。
-			// 不让的话，三十秒一到它会把频率跳走，而他正在看列表，完全不知道为什么。
+			// 不让的话，停留时间一到它会把频率跳走，而他正在看列表，完全不知道为什么。
 			if (this._signalListActive || this._recordingListActive || this._favoriteListActive
 				|| this._spectrumReaderActive || this._waterfallReaderActive)
 			{
@@ -354,7 +354,7 @@ namespace SDRSharp
 			}
 			// 我们自己只在这一步开始时写过一次频率，之后它自己变了，只能是用户调的。
 			// 扫描遇到这个会中止，巡听不能：巡听本来就是边听边操作的。
-			// 这里的取舍是尊重手动 —— 立刻收摊，不要再等三十秒把他的频率抢回去。
+			// 这里的取舍是尊重手动 —— 立刻收摊，不要再等停留时间到。
 			if (this.Frequency != this._tourStepFrequency)
 			{
 				this.StopListenTour(true, false, "manual");
@@ -555,7 +555,7 @@ namespace SDRSharp
 
 		/// <summary>
 		/// 开场。要说三件事：有几个、每个停多久、一共大概多久，然后给三个键。
-		/// 一共多久必须念：三十秒乘信号数，一个二十多个信号的波段就是一整段十到十几分钟，
+		/// 一共多久必须念：十五秒乘信号数，一个二十多个信号的波段也要七分多钟，
 		/// 不说清，人听到一半以为程序卡住了。
 		/// </summary>
 		private string BuildTourStartText()
@@ -591,7 +591,7 @@ namespace SDRSharp
 			return stringBuilder.ToString();
 		}
 
-		/// <summary>时长说成人话：不到一分钟按秒，超过按"几分几秒"。不四舍五入到分钟，三十秒的零头也要说。</summary>
+		/// <summary>时长说成人话：不到一分钟按秒，超过按"几分几秒"。不四舍五入到分钟，十五秒的零头也要说。</summary>
 		private static string DescribeTourElapsed(int seconds)
 		{
 			if (seconds < 0)
