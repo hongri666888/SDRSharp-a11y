@@ -4389,6 +4389,10 @@ namespace SDRSharp
 					case Keys.E:
 						this.ExportSignalListForKeyboard();
 						return true;
+					// 守听警戒（M34）：一个键循环三态。X 是这一组里最后一个空字母。
+					case Keys.X:
+						this.CycleWatchMode();
+						return true;
 					case Keys.Delete:
 						this.RemoveFavoriteStationForKeyboard();
 						return true;
@@ -7699,6 +7703,7 @@ namespace SDRSharp
 			text += "上面这些也都能精调：按住 Shift 加上下键，频率一次走当前步进的十分之一；加 Home 或 End，带宽一次约变百分之一。射频增益按设备档位走，没有更细的台阶。";
 			text += "Ctrl 加 Shift 加空格 开始或停止接收。";
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
+			text += "Ctrl 加 Shift 加 X 开关守听警戒，一个键循环三态：关、只看、看并录。守听只盯你正停着的这个频率，判据和信号监视一样，连续两次读数都不是底噪才算出现信号，出现和消失各念一次，衰落期三十秒内不重复念。看并录时出现信号会自动开始录音，信号消失且已录满十秒就自动停，停的时候把时长和文件位置一起念出来。换带宽、换模式、停止接收、到录音时长上限、磁盘快满这几种情况停录后，守听退回只看，不关闭。守听录音期间按 Ctrl 加 R，这一段继续录、改成手动，再按一次才停。开着守听时按 Ctrl 加 Shift 加 I 会被忽略，因为两者判据相同，同时开只会把同一句话念两遍。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五；要更细就按 Shift 加 F1 或 F2，每次一。";
 			text += "AM 模式下的静噪阈值可以换算成分贝：把这个数减一百五十，零就是负一百五十，一百就是负五十。NFM 是另一套刻度，只能比大小。";
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
@@ -8654,6 +8659,7 @@ namespace SDRSharp
 			this.DevicesTick();
 			this.WatchdogTick();
 			this.SignalMeterTick();
+			this.WatchTick();
 		}
 
 		private void iqTimer_Tick(object sender, EventArgs e)

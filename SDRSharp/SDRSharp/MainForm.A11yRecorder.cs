@@ -49,6 +49,15 @@ namespace SDRSharp
 		{
 			if (this._audioRecorder != null)
 			{
+				// 守听自动开的录音：用户按 Ctrl 加 R 一律视为接管，这一段继续录、改成手动，
+				// 守听退回只看。停掉他按下的这次录音，等于把"我要自己管"读成"别录了"。
+				if (this._watchRecordByWatch)
+				{
+					this._watchRecordByWatch = false;
+					this._watchMode = 1;
+					this._accessibilityAnnouncer.Announce("这段录音继续录，守听退回只看。再按 Ctrl 加 R 停止录音", false);
+					return;
+				}
 				this.StopRecordingAndAnnounce(null);
 				return;
 			}
@@ -56,6 +65,16 @@ namespace SDRSharp
 		}
 
 		private void StartRecordingForKeyboard()
+		{
+			this.StartRecordingCore(false);
+		}
+
+		/// <summary>
+		/// 录音的实际入口。fromWatch 为真表示这次是守听警戒自己开的：
+		/// 播报要说明"信号消失会自动停止"，并且把这次录音登记给守听，
+		/// 好让关闭守听、手动接管、外部停录三种情况都能认出它。
+		/// </summary>
+		private void StartRecordingCore(bool fromWatch)
 		{
 			if (this.IsAudioIdle())
 			{
@@ -129,6 +148,7 @@ namespace SDRSharp
 			recorder.OutputGain = this.ResolveOutputGain();
 			this._hookManager.RegisterStreamHook(recorder, ProcessorType.FilteredAudioOutput);
 			this._audioRecorder = recorder;
+			this._watchRecordByWatch = fromWatch;
 			this._recorderLastFolder = folder;
 			this._recorderLastDiskCheckTick = Environment.TickCount;
 			if (this._recorderTimer != null)
@@ -142,6 +162,11 @@ namespace SDRSharp
 			if (string.IsNullOrEmpty(mode))
 			{
 				mode = detector.ToString();
+			}
+			if (fromWatch)
+			{
+				this._accessibilityAnnouncer.Announce("守听开始录音，" + this._accessibilityAnnouncer.FormatFrequency(frequency) + "，" + mode + "。信号消失会自动停止", false);
+				return;
 			}
 			this._accessibilityAnnouncer.Announce("开始录音，" + this._accessibilityAnnouncer.FormatFrequency(frequency) + "，" + mode + "。再按 Ctrl 加 R 停止", false);
 		}

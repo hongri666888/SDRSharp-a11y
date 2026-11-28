@@ -38,6 +38,14 @@ namespace SDRSharp
 
 		private void ToggleSignalMeterForKeyboard()
 		{
+			// 守听是信号监视的超集：同一套判语，外加自动录音。
+			// 两个同时开只会在同一秒念两遍同一句话，所以这里直接拒绝并告诉他去哪儿切。
+			// 反过来按守听键时会静默停掉监视：子集让位给超集，不会丢任何东西。
+			if (this._watchMode != 0)
+			{
+				this._accessibilityAnnouncer.Announce("守听已开启，信号监视和它用的判据一样，已忽略。按 Ctrl 加 Shift 加 X 切换守听", false);
+				return;
+			}
 			if (this._signalMeterActive)
 			{
 				this.StopSignalMeter("已停止监视信号强度");
@@ -255,6 +263,247 @@ namespace SDRSharp
 			}
 			level = value;
 			return true;
+		}
+
+		// ---- 守听警戒（M34）--------------------------------------------------
+		// 与信号监视（I 键）的分工：信号监视是"我在转天线，给我即时反馈"，
+		// 守听是"我就钉在这个频率上，有台出现就告诉我，并且录下来"。
+		// 判据完全同源（DescribeLevel 的底噪判语），所以 F2、I 键、守听三方说法永远一致。
+
+		/// <summary>0 = 关，1 = 只看，2 = 看并录。一个键循环三态，不另设开关。</summary>
+		private int _watchMode;
+
+		/// <summary>二十毫秒一拍，五十拍采一次样，与信号监视同一节拍。</summary>
+		private int _watchTicks;
+
+		/// <summary>连续有信号、连续无信号的采样次数。短波衰落时单次采样定不住性，要连续两次。</summary>
+		private int _watchSignalSamples;
+		private int _watchQuietSamples;
+
+		/// <summary>已确认的信号状态。播报只在它翻转时发生，所以稳态下一条都不念。</summary>
+		private bool _watchSignalPresent;
+
+		/// <summary>上一次出现或消失播报的时刻。衰落期反复进出靠它压住刷屏。</summary>
+		private int _watchLastAnnounceTick;
+
+		/// <summary>当前这次录音是不是守听自己开的。手动接管与外部停录都要清掉它。</summary>
+		private bool _watchRecordByWatch;
+
+		private const int WatchSampleTicks = 50;
+		private const int WatchConfirmSamples = 2;
+		private const int WatchAnnounceGapMs = 30000;
+		private const int WatchMinRecordSeconds = 10;
+
+		/// <summary>
+		/// Ctrl 加 Shift 加 X：关，只看，看并录，关。
+		/// X 是 Ctrl 加 Shift 组里最后一个空字母（2026-11-28 全仓核过）。
+		/// </summary>
+		private void CycleWatchMode()
+		{
+			if (this._watchMode == 0 && this._signalMeterActive)
+			{
+				// 子集让位给超集。静默停，不再念一句"监视已停止"，因为紧接着就要念守听开启，
+				// 两句挤在一起只会让人以为自己按错了键。
+				this.StopSignalMeter(null);
+			}
+			this._watchMode = (this._watchMode + 1) % 3;
+			this._watchTicks = 0;
+			this._watchSignalSamples = 0;
+			this._watchQuietSamples = 0;
+			this._watchSignalPresent = false;
+			this._watchLastAnnounceTick = 0;
+			if (this._watchMode == 0)
+			{
+				bool recording = this._watchRecordByWatch && this._audioRecorder != null;
+				this._watchRecordByWatch = false;
+				this.WatchDiag("WATCH off recording=" + (recording ? "1" : "0"));
+				if (recording)
+				{
+					// 停录这句自带时长和文件位置，不再补一句"守听已关闭"：原因里已经写明了。
+					this.StopRecordingAndAnnounce("守听已关闭");
+					return;
+				}
+				this._accessibilityAnnouncer.Announce("守听已关闭", false);
+				return;
+			}
+			float level;
+			string reason;
+			if (!this.TryReadTunedSignalLevel(out level, out reason))
+			{
+				// 读不到就不关。频谱关着、接收停着都是随时能恢复的状态，
+				// 自动关掉会让人以为还在守，其实早就不看了。
+				this.WatchDiag("WATCH mode=" + this._watchMode + " blind reason=" + reason);
+				this._accessibilityAnnouncer.Announce(this.BuildWatchModeText() + "。" + reason + "，现在听不到信号，恢复后自动播报", false);
+				return;
+			}
+			string verdict = this.DescribeLevel(level);
+			if (verdict == null)
+			{
+				this.WatchDiag("WATCH mode=" + this._watchMode + " blind verdict=null");
+				this._accessibilityAnnouncer.Announce(this.BuildWatchModeText() + "。读数无效，现在听不到信号，恢复后自动播报", false);
+				return;
+			}
+			bool quiet = (verdict == MainForm.SignalMeterQuietVerdict);
+			// 用户刚按完键，正等答案：这一次直接当起点，不走"连续两次确认"。
+			this._watchSignalPresent = !quiet;
+			if (quiet)
+			{
+				this._watchQuietSamples = MainForm.WatchConfirmSamples;
+			}
+			else
+			{
+				this._watchSignalSamples = MainForm.WatchConfirmSamples;
+			}
+			this.WatchDiag("WATCH mode=" + this._watchMode + " level=" + MainForm.FormatDbForDiag(level) + " verdict=" + verdict);
+			// 切换时念一次当前判语：门限合不合理，听这一句就能判断。
+			this._accessibilityAnnouncer.Announce(this.BuildWatchModeText() + "。" + this.BuildSignalMeterText(level, verdict, false), false);
+			if (this._watchMode == 2 && !quiet)
+			{
+				// 切到看并录时信号已经在了：立刻开录，不然得等它消失再出现。
+				this.StartWatchRecording();
+			}
+		}
+
+		private string BuildWatchModeText()
+		{
+			return (this._watchMode == 2) ? "守听已开启，出现信号自动录音" : "守听已开启，只看不录";
+		}
+
+		/// <summary>
+		/// 与 SignalMeterTick 挂在同一个二十毫秒频谱定时器上，不新开 Timer。
+		/// </summary>
+		private void WatchTick()
+		{
+			if (this._watchMode == 0)
+			{
+				return;
+			}
+			// 守听开的录音被外部停掉了：采样率变化、到时长上限、磁盘快满、接收停止，
+			// 这四种都由 RecorderTimerTick 或关闭流程处理，原因已经念过。
+			// 这里只负责把守听退回只看：录音没了还报"看并录"，就是在骗人。
+			if (this._watchRecordByWatch && this._audioRecorder == null)
+			{
+				this._watchRecordByWatch = false;
+				this._watchMode = 1;
+				this.WatchDiag("WATCH record ended externally mode=1");
+				this._accessibilityAnnouncer.Announce("守听录音已结束，守听退回只看", false);
+			}
+			this._watchTicks++;
+			if (this._watchTicks < MainForm.WatchSampleTicks)
+			{
+				return;
+			}
+			this._watchTicks = 0;
+			float level;
+			string reason;
+			if (!this.TryReadTunedSignalLevel(out level, out reason))
+			{
+				// 保持开启、不播报。只清连续计数：恢复后不能拿几分钟前的旧计数直接定性。
+				this._watchSignalSamples = 0;
+				this._watchQuietSamples = 0;
+				return;
+			}
+			string verdict = this.DescribeLevel(level);
+			if (verdict == null)
+			{
+				this._watchSignalSamples = 0;
+				this._watchQuietSamples = 0;
+				return;
+			}
+			bool quiet = (verdict == MainForm.SignalMeterQuietVerdict);
+			if (quiet)
+			{
+				this._watchSignalSamples = 0;
+				this._watchQuietSamples++;
+			}
+			else
+			{
+				this._watchQuietSamples = 0;
+				this._watchSignalSamples++;
+			}
+			// 录音的停止判断独立于播报：播报有三十秒节流，录音不能跟着节流走，
+			// 否则一个已经空了的频率会被录上半小时底噪。
+			// 最小十秒是为了不让一闪而过的衰落留下一串碎片文件。
+			if (this._watchMode == 2 && this._watchRecordByWatch && this._audioRecorder != null
+				&& this._watchQuietSamples >= MainForm.WatchConfirmSamples
+				&& this._audioRecorder.ElapsedSeconds >= (double)MainForm.WatchMinRecordSeconds)
+			{
+				this._watchRecordByWatch = false;
+				this._watchSignalPresent = false;
+				this.WatchDiag("WATCH fall stop record level=" + MainForm.FormatDbForDiag(level));
+				// 停录这句本身就带"信号消失"，还要报时长和文件位置。
+				// 拆成两句念会变成两条互不相干的短句，听的人还得自己拼。
+				this.StopRecordingAndAnnounce("信号消失，底噪 " + MainForm.FormatDecibels(level));
+				return;
+			}
+			if (!this._watchSignalPresent && this._watchSignalSamples >= MainForm.WatchConfirmSamples)
+			{
+				this._watchSignalPresent = true;
+				bool allowed = this.CanAnnounceWatchEvent();
+				this.WatchDiag("WATCH rise level=" + MainForm.FormatDbForDiag(level) + " verdict=" + verdict + " announce=" + (allowed ? "1" : "0"));
+				if (allowed)
+				{
+					// 后台通道：用户可能正在听 F1 或 F2，长句不该被这半句截断。
+					this._accessibilityAnnouncer.AnnounceBackground(this.BuildSignalMeterText(level, verdict, true));
+				}
+				if (this._watchMode == 2)
+				{
+					this.StartWatchRecording();
+				}
+				return;
+			}
+			if (this._watchSignalPresent && this._watchQuietSamples >= MainForm.WatchConfirmSamples)
+			{
+				this._watchSignalPresent = false;
+				bool allowed = this.CanAnnounceWatchEvent();
+				this.WatchDiag("WATCH fall level=" + MainForm.FormatDbForDiag(level) + " verdict=" + verdict + " announce=" + (allowed ? "1" : "0"));
+				if (allowed)
+				{
+					this._accessibilityAnnouncer.AnnounceBackground(this.BuildSignalMeterText(level, verdict, true));
+				}
+			}
+		}
+
+		/// <summary>
+		/// 开一次守听录音。启动失败（磁盘不足、目录写不进、接收已停）时原因已经念过，
+		/// 这里只负责把状态退回只看：停在"看并录"却什么都没录，比不录更糟。
+		/// </summary>
+		private void StartWatchRecording()
+		{
+			if (this._watchMode != 2 || this._audioRecorder != null)
+			{
+				return;
+			}
+			this.StartRecordingCore(true);
+			if (this._audioRecorder == null)
+			{
+				this._watchMode = 1;
+				this.WatchDiag("WATCH record start failed mode=1");
+				this._accessibilityAnnouncer.Announce("守听退回只看", false);
+			}
+		}
+
+		/// <summary>
+		/// 出现与消失在三十秒内只念一次。衰落期一分钟能进出十次，
+		/// 每次都念只会把真正想听的内容盖掉。状态本身照常翻转，只是不出声。
+		/// </summary>
+		private bool CanAnnounceWatchEvent()
+		{
+			int now = Environment.TickCount;
+			if (this._watchLastAnnounceTick != 0 && unchecked(now - this._watchLastAnnounceTick) < MainForm.WatchAnnounceGapMs)
+			{
+				return false;
+			}
+			this._watchLastAnnounceTick = now;
+			return true;
+		}
+
+		private void WatchDiag(string text)
+		{
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag(text);
+			}
 		}
 
 		/// <summary>日志里统一一位小数，方便脚本按数值排序比对。</summary>
