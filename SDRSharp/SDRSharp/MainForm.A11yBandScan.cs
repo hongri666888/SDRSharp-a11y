@@ -277,9 +277,11 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("没有落在设备范围内的波段，无法全频段扫描", false);
 				return;
 			}
-			// 每次换段都要切模式、钳带宽、重启音频链路，按每段零点六秒估。
-			// 这个数没有实测依据（全扫此前不存在），所以播报用“预计约”，不承诺精确值。
-			estimatedSeconds += queue.Count * 3 / 5;
+			// 每次换段都要切模式、钳带宽、重启音频链路，按每段一点九秒估。
+			// 实测（2026-11-28，片宽 1632000，32 段 112 片）：全程 131.5 秒，
+			// 反算每段固定约 3.3 秒（含 2 秒预热）、每片约 0.23 秒。
+			// 原先按 0.6 秒估，32 段少报 40 秒（四成），所以这里放到 1.9 秒。
+			estimatedSeconds += queue.Count * 19 / 10;
 			if (this._signalListActive)
 			{
 				this.ExitSignalList(false);
