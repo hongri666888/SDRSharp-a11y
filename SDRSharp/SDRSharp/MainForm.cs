@@ -4209,6 +4209,16 @@ namespace SDRSharp
 		/// </summary>
 		private bool HandleGlobalNavigationShortcut(Keys key, bool ctrl, bool shift, bool alt)
 		{
+			// 一键清空数据（M38）：菜单与二次确认要排在所有分组判定之前。
+			// 晚一步的话，菜单打开时按 Ctrl 加数字会直接落到下面的 return false，
+			// 菜单就关不掉；在列表或读屏区里按数字也会先被它们吃掉。
+			// 这里只吃数字与 Escape，其余键会关掉菜单并把按键照常往下传。
+			// 长按补发的 KEYDOWN 由 StartDataCleanupMenu 里的时间窗自行挡掉：
+			// repeatedKey 是 SpectrumKeyFilter 的局部变量，这个函数看不见，也拿不到。
+			if (this.HandleCleanupMenuKey(key, ctrl, shift))
+			{
+				return true;
+			}
 			// 快捷键三组：无修饰键、Shift（精调）、Ctrl+Shift（粗调）。
 			// 精调用单 Shift 而不是 Ctrl+Alt：Ctrl 或 Alt 只要有一个先到、另一个晚到，组合就散了；
 			// 更要命的是 Ctrl+Alt+F4 在 Windows 眼里就是 Alt+F4，用户想精调静噪却把程序关掉。
@@ -4354,6 +4364,12 @@ namespace SDRSharp
 					// 收听日志摘要（M35）：3 与日志、录音一类"事后回看"的东西归在一起。
 					case Keys.D3:
 						this.AnnounceListenLogSummary();
+						return true;
+					// 一键清空数据（M38）：9 是这一族里唯一还空着的数字键。
+					// 它不直接删，先念清单，再按同一个数字确认，具体在 MainForm.A11yCleanup 里。
+					case Keys.D9:
+					case Keys.NumPad9:
+						this.StartDataCleanupMenu();
 						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
@@ -7737,6 +7753,7 @@ namespace SDRSharp
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
 			text += "Ctrl 加 Shift 加 X 开关守听警戒，一个键循环三态：关、只看、看并录。守听只盯你正停着的这个频率，判据和信号监视一样，连续两次读数都不是底噪才算出现信号，出现和消失各念一次，衰落期三十秒内不重复念。看并录时出现信号会自动开始录音，信号消失且已录满十秒就自动停，停的时候把时长和文件位置一起念出来。换带宽、换模式、停止接收、到录音时长上限、磁盘快满这几种情况停录后，守听退回只看，不关闭。守听录音期间按 Ctrl 加 R，这一段继续录、改成手动，再按一次才停。开着守听时按 Ctrl 加 Shift 加 I 会被忽略，因为两者判据相同，同时开只会把同一句话念两遍。";
 			text += "收听日志常开，不用记着打开：在一个频率上停留满十秒，离开时就记一条，写时间、频率、模式、台名、来源、时长和当时的信号判语。按 Ctrl 加 Shift 加 3 念摘要：今天记了几条、最后一次是什么、文件在哪个文件夹。日志按月一个文件，在程序目录的收听日志文件夹里，记事本就能看，删也是直接删文件。要关掉的话，在配置文件里把 A11y.ListenLog 改成 0。";
+			text += "本地数据占地方了，按住 Ctrl 和 Shift 按 9 念清单：信号列表、设置快照、收听日志、诊断日志、录音各有多少个文件、占多大，最后是收藏有几条。按数字选一类，再按同一个数字才真删，删的东西都进回收站，十秒内不确认就自动作废。六是清前四类全部，不动录音也不动收藏；收藏单独按九。正在录音时清不了录音，先按 Ctrl 加 R 停。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五；要更细就按 Shift 加 F1 或 F2，每次一。";
 			text += "AM 模式下的静噪阈值可以换算成分贝：把这个数减一百五十，零就是负一百五十，一百就是负五十。NFM 是另一套刻度，只能比大小。";
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";

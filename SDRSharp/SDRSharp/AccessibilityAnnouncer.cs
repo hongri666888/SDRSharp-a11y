@@ -724,6 +724,15 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 诊断日志的完整路径。一键清空那边要按真实路径去删，
+		/// 不能自己拼一个"TestLogs\a11y_diag.log"，配置里改过路径就删错地方了。
+		/// </summary>
+		internal string DiagFilePath
+		{
+			get { return this._diagPath; }
+		}
+
+		/// <summary>
 		/// 写一行诊断日志。仅在 A11y.DiagLog=true 时动作：只把整行放进队列，
 		/// 由后台线程批量落盘，本方法不碰磁盘，任何异常都吞掉，绝不影响播报。
 		/// </summary>
@@ -954,6 +963,28 @@ namespace SDRSharp
 			catch (Exception)
 			{
 			}
+		}
+
+		/// <summary>
+		/// 重新拉起诊断写线程。只给"清空诊断日志"用：那边必须先停线程才能删文件，
+		/// 删完不重启的话，本次会话后半程就没有日志了，而且不会有任何提示，
+		/// 事后查问题时只会看到日志断在半路。
+		/// 线程退出时自己会关文件，所以这里直接重启即可，不需要再碰 _diagWriter。
+		/// </summary>
+		internal void RestartDiagWriter()
+		{
+			if (!this._diagEnabled)
+			{
+				return;
+			}
+			if (this._diagWriterThread != null)
+			{
+				// 线程还在就别再起一个，两个线程抢同一个文件只会互相截断。
+				this.ShutdownDiag();
+			}
+			this.StartDiagWriter();
+			// 这一行落在新文件里，是"线程真的回来了"的唯一证据。
+			this.Diag("RESTART DIAG ok");
 		}
 
 		private void DiagProcessExit(object sender, EventArgs e)
