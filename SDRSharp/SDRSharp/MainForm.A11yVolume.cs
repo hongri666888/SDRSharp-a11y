@@ -140,6 +140,13 @@ namespace SDRSharp
 			{
 				return;
 			}
+			// 全频段扫描期间不动音量：三十二段各恢复一次，会把"第一次进这个波段听到多大"
+			// 全部写成开扫时那一个数（因为扫描全程没有人动过音量条），
+			// 而且每段都往配置里存一次。这一段本来全程静音，也不需要恢复。
+			if (this._sweepActive)
+			{
+				return;
+			}
 			if (this.unityGainCheckBox != null && this.unityGainCheckBox.Checked)
 			{
 				return;
