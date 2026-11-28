@@ -186,6 +186,19 @@ namespace SDRSharp
 			this._vfo.Muted = true;
 			this.UpdateMuteButton();
 			StringBuilder stringBuilder = new StringBuilder();
+			if (this._tourPending)
+			{
+				// 巡听的扫描阶段。这里只说"先扫一遍"，因为几个信号、每个停多久，
+				// 都要扫完才知道，那时由 BeginTourListening 一次说清。
+				stringBuilder.Append("开始巡听 ").Append(preset.Name).Append("，先扫一遍，请稍等");
+				this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("SCAN start band=" + this._scanBandIndex + " min=" + this._scanBandMin + " max=" + this._scanBandMax + " tileWidth=" + this._scanTileWidth + " tiles=" + this._scanTileCount + " loop=0 tour=1 originCenter=" + this._scanOriginCenter);
+				}
+				this.BeginScanRound();
+				return;
+			}
 			stringBuilder.Append("开始扫描 ").Append(preset.Name).Append('，');
 			// 波段边界必须用精确格式化：播报器的分辨率是 100 千赫，会把 526.5 千赫念成
 			// 500 千赫、把 136.975 兆赫念成 137 兆赫。扫描范围照那样念，用户会以为扫的是别的范围。
@@ -715,6 +728,14 @@ namespace SDRSharp
 
 		private void FinishScanRound()
 		{
+			// 巡听（M39）：扫描这一趟跑完了，接着进试听阶段，不走下面的收摊逻辑。
+			// 收摊会还原频率与中心，而巡听正要拿它们当基准；它还会把结果并进列表
+			// 并播"上下键浏览"，与巡听的开场撞车。这两件事都由巡听自己按顺序做。
+			if (this._tourPending)
+			{
+				this.BeginTourListening();
+				return;
+			}
 			if (this._scanLoop)
 			{
 				int found = this._scanFoundFrequencies.Count;
@@ -773,6 +794,14 @@ namespace SDRSharp
 			this._sweepActive = false;
 			this._scanActive = false;
 			this._scanSampling = false;
+			// 巡听在扫描阶段被外面停掉（Escape、波段变化、扫描失败），会话要一起收。
+			// 不收的话 _tourActive 会悬着，下一次按 F9 变成"停止"而不是"开始"。
+			// BeginTourListening 与 StopListenTour 都不走这里（它们自己调 AbandonScanStage），
+			// 所以这一条不会误清正在进行的巡听。
+			if (this._tourActive)
+			{
+				this.AbortTourState(true);
+			}
 			// 片内样本用完即弃，扫描结束不能留一堆数组在堆上。
 			this._scanSampleFrequencies.Clear();
 			this._scanSampleLevels.Clear();
@@ -1102,6 +1131,13 @@ namespace SDRSharp
 			this._sweepActive = false;
 			this._scanActive = false;
 			this._scanSampling = false;
+			// 巡听的扫描阶段被手动调频打断：会话也要收掉，否则 _tourActive 悬着，
+			// 下一次按 F9 变成"停止"而不是"开始"。这里不额外播报，
+			// 理由同上面那段：他刚按的那一下已经在念了，再念一句会把它掐断。
+			if (this._tourActive)
+			{
+				this.AbortTourState(true);
+			}
 			this._scanSampleFrequencies.Clear();
 			this._scanSampleLevels.Clear();
 			if (this._scanTimer != null)

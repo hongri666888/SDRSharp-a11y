@@ -133,6 +133,7 @@
     <Compile Include="SDRSharp\MainForm.A11ySnapshot.cs" />
     <Compile Include="SDRSharp\MainForm.A11yRecordings.cs" />
     <Compile Include="SDRSharp\MainForm.A11yCleanup.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yTour.cs" />
     <Compile Include="SDRSharp\MainForm.A11yListenLog.cs" />
     <Compile Include="SDRSharp\SharpControlProxy.cs" />
   </ItemGroup>

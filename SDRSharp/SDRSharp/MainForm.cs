@@ -3768,15 +3768,30 @@ namespace SDRSharp
 				}
 				if (key == Keys.F9 && !alt && !shift)
 				{
-					// 裸 F9 = 扫一遍；Ctrl+F9 = 循环扫描。不用“扫描中按 C 切换”，
-					// 少一个要记的状态内按键，对盲人更省心。
-					// 循环扫描原来挂在 Shift+F9 上，Shift 改成精调修饰键后这个位置让给了 AGC 衰减精调。
-					this._owner.ToggleBandScan(ctrl);
+					// 裸 F9 = 巡听当前波段；Ctrl+F9 = 循环巡听（M39）。
+					// 原来这里是“扫一遍 / 循环扫”，巡听把它接管了：没信号的段自然不停，
+					// 有信号才停下让人听，等于加强版扫描。只想扫不想听，用裸 S 全频段扫。
+					// 循环那一路仍在 Ctrl+F9，所以不用记新键，也不用另起修饰组。
+					this._owner.ToggleListenTour(ctrl);
 					return true;
 				}
-				if (this._owner._scanActive && key == Keys.Escape)
+				if (key == Keys.Escape && (this._owner._scanActive || this._owner._tourListening)
+					&& !this._owner._signalListActive && !this._owner._recordingListActive
+					&& !this._owner._favoriteListActive
+					&& !this._owner._spectrumReaderActive && !this._owner._waterfallReaderActive)
 				{
-					this._owner.StopBandScan(true, true);
+					if (this._owner._tourListening)
+					{
+						// 试听阶段按 Escape：停在当前这个台，不回到起始频率，
+						// 主动按停多半是想接着听它。
+						this._owner.StopListenTour(true, false, "esc");
+					}
+					else
+					{
+						// 扫描阶段（含巡听的扫描段）按 Escape：扫描自己收，
+						// 巡听会话由 StopBandScan 里的 _tourActive 判断一并收掉。
+						this._owner.StopBandScan(true, true);
+					}
 					return true;
 				}
 				if (key == Keys.F8 && !ctrl && !shift && !alt)
@@ -4219,6 +4234,13 @@ namespace SDRSharp
 			{
 				return true;
 			}
+			// 巡听（M39）：空格跳到下一个、左方向键回上一个，只在试听阶段生效。
+			// 排在列表与读屏区之前，否则空格会先被调到此处吃掉；
+			// 带修饰键的一律不碰，由 HandleTourKey 自己判。
+			if (this.HandleTourKey(key, ctrl, shift, alt))
+			{
+				return true;
+			}
 			// 快捷键三组：无修饰键、Shift（精调）、Ctrl+Shift（粗调）。
 			// 精调用单 Shift 而不是 Ctrl+Alt：Ctrl 或 Alt 只要有一个先到、另一个晚到，组合就散了；
 			// 更要命的是 Ctrl+Alt+F4 在 Windows 眼里就是 Alt+F4，用户想精调静噪却把程序关掉。
@@ -4520,9 +4542,12 @@ namespace SDRSharp
 			if (plainGroup)
 			{
 				// 停止播报（M32）：Esc 只在没有任何上下文时承担这一件事。
-				// 三个列表、频谱与瀑布读屏区、扫描进行中一律交回去，
+				// 三个列表、频谱与瀑布读屏区、扫描与巡听进行中一律交回去，
 				// 退出列表、退出读屏区、停止扫描的行为一个字都不改。
-				if (key == Keys.Escape && !this._scanActive
+				// 巡听（M39）必须在这里就让开：停止巡听的分支写在 SpectrumKeyFilter 里，
+				// 排在 HandleGlobalNavigationShortcut 之后，被这儿吃掉就永远轮不到它。
+				// 1.8.8 首测按 Escape 没停巡听，就是被这儿当成“停止播报”吞了。
+				if (key == Keys.Escape && !this._scanActive && !this._tourListening
 					&& !this._signalListActive && !this._recordingListActive
 					&& !this._favoriteListActive
 					&& !this._spectrumReaderActive && !this._waterfallReaderActive)
@@ -7741,7 +7766,7 @@ namespace SDRSharp
 			text += "F5 打开或关闭收藏列表：上下键浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，Escape 退出。";
 			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，L 在按强度和按频率之间切换排序，进列表默认按强度，Escape 退出。";
 			text += "F10 打开或关闭录音列表：上下键浏览，Home 和 End 到两端，回车用系统播放器播放，Escape 退出。列表在打开那一刻扫描文件夹，刚录完的文件退出再按一次就能看到。";
-			text += "F9 扫描当前波段内的全部频率，Ctrl 加 F9 是循环扫描，Escape 停止或者让位；扫描结果会进入信号列表。";
+			text += "F9 巡听当前波段：先扫一遍，再逐个停在信号上让你听，Ctrl 加 F9 是循环巡听，Escape 停止。扫描结果同时进入信号列表，听完按 F8 还能翻。";
 			text += "松掉修饰键单按 S 是全频段扫描：按频率升序把三十二个波段各扫一遍，每一段都自动换成那一段自己的解调模式和带宽，预计两分钟左右。扫描中每开始一段会念第几段和波段名；再按 S 或按 Escape 立刻停止，已经扫到的会进信号列表，按频率从低到高排，按 L 可以改成按强度。扫完频率、中心、模式、带宽、音量和静音都会回到开扫前。正在录音时不让开扫，守听和信号监视会被自动暂停，扫完恢复。";
 			text += "Ctrl 加 Shift 加 E 把信号列表存成文本文件，放在程序目录的信号列表文件夹里，扫描结果离开列表或退出程序都还在；文件名带时分秒，每按一次新增一个文件。";
 			text += "Shift 加 E 把当前全部设置存成一份文本快照，放在程序目录的设置快照文件夹里。想改参数又怕改乱，先按一下存个底，改坏了照着文件一条条调回去。";
@@ -7753,6 +7778,7 @@ namespace SDRSharp
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
 			text += "Ctrl 加 Shift 加 X 开关守听警戒，一个键循环三态：关、只看、看并录。守听只盯你正停着的这个频率，判据和信号监视一样，连续两次读数都不是底噪才算出现信号，出现和消失各念一次，衰落期三十秒内不重复念。看并录时出现信号会自动开始录音，信号消失且已录满十秒就自动停，停的时候把时长和文件位置一起念出来。换带宽、换模式、停止接收、到录音时长上限、磁盘快满这几种情况停录后，守听退回只看，不关闭。守听录音期间按 Ctrl 加 R，这一段继续录、改成手动，再按一次才停。开着守听时按 Ctrl 加 Shift 加 I 会被忽略，因为两者判据相同，同时开只会把同一句话念两遍。";
 			text += "收听日志常开，不用记着打开：在一个频率上停留满十秒，离开时就记一条，写时间、频率、模式、台名、来源、时长和当时的信号判语。按 Ctrl 加 Shift 加 3 念摘要：今天记了几条、最后一次是什么、文件在哪个文件夹。日志按月一个文件，在程序目录的收听日志文件夹里，记事本就能看，删也是直接删文件。要关掉的话，在配置文件里把 A11y.ListenLog 改成 0。";
+			text += "巡听：裸 F9 先把当前波段扫一遍，再逐个停在信号上让你听，每个停三十秒，按强度从强到弱，先听最强的。开始时会念一共几个、大概要多久。听的时候空格跳到下一个，左方向键回上一个，Escape 停止。Ctrl 加 F9 是循环巡听，听完最后一个回到第一个。停留中要是自己调了频率，巡听立刻停在那儿，不会过三十秒又把频率抢回去。正在录音时开不了巡听，先按 Ctrl 加 R 停。想只扫不停、只看列表，用裸 S 全频段扫。";
 			text += "本地数据占地方了，按住 Ctrl 和 Shift 按 9 念清单：信号列表、设置快照、收听日志、诊断日志、录音各有多少个文件、占多大，最后是收藏有几条。按数字选一类，再按同一个数字才真删，删的东西都进回收站，十秒内不确认就自动作废。六是清前四类全部，不动录音也不动收藏；收藏单独按九。正在录音时清不了录音，先按 Ctrl 加 R 停。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五；要更细就按 Shift 加 F1 或 F2，每次一。";
 			text += "AM 模式下的静噪阈值可以换算成分贝：把这个数减一百五十，零就是负一百五十，一百就是负五十。NFM 是另一套刻度，只能比大小。";

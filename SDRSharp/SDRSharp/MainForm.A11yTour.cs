@@ -1,0 +1,614 @@
+using System;
+using System.Text;
+using System.Windows.Forms;
+
+namespace SDRSharp
+{
+	public partial class MainForm
+	{
+		// 巡听（M39）：扫一遍当前波段，再逐个停在信号上让人听。
+		//
+		// 原有的两条路各管一头，中间那段是空的：
+		//   F9 扫描 / S 全扫   扫完把频点和电平写进列表，全程静音 —— 知道"哪里有东西"，但听不到。
+		//   守听               盯住一个频点等它出现 —— 只听得到这一个。
+		// "一个一个台听过去"没有对应操作。盲人看不到瀑布，想找一个台要么手动转频，
+		// 要么全扫完在列表里翻，而列表只有频点和分贝，没听过就不知道那是什么台。
+		//
+		// 这里分两个阶段，不边扫边停：
+		//   一、扫描完全沿用 F9 既有那条路（BeginScanRound 到 FinishScanRound），不改一个字节。
+		//   二、扫完拿到已合并去重的峰，按强度从强到弱逐个停留 TourStaySeconds 秒。
+		// 为什么不边扫边停：扫描的动作是"移中心频率"，一片里有三个峰时，第二第三个峰
+		// 用扫描的方式根本挪不过去；而且总时长没法预告，人不知道要坐多久。
+		//
+		// 两个必须记住的既有事实（都在 A11yBandScan.cs 里核过）：
+		//   一、扫描全程 _vfo.Muted = true（:186），停下来的那一刻不解除静音就是哑的。
+		//   二、扫描停的位置是片中心，不是峰（MoveScanToCurrentTile :477）。片宽是
+		//       显示带宽的零点八五倍，强台常在边缘，所以停留必须自己把 VFO 挪到峰上。
+
+		/// <summary>
+		/// 每个信号停留多少秒。短波台报呼号常在三十到六十秒一次，
+		/// 三十秒有概率卡在两次报呼号中间。要改只改这里，别的地方全都是引用它。
+		/// </summary>
+		private const int TourStaySeconds = 30;
+
+		/// <summary>巡听定时器间隔。只用来判超时和检测手动调频，一百毫秒足够，不必像扫描那样二十毫秒。</summary>
+		private const int TourTickMs = 100;
+
+		/// <summary>整个巡听会话（含扫描阶段）是否在进行。F9 再按一次以它为准。</summary>
+		private bool _tourActive;
+
+		/// <summary>扫描阶段跑完要接着进试听阶段。FinishScanRound 靠它分流。</summary>
+		private bool _tourPending;
+
+		/// <summary>已经进到试听阶段。空格、左方向键、手动调频检测都看它。</summary>
+		private bool _tourListening;
+
+		/// <summary>循环巡听（Ctrl+F9）：听完最后一个回到第一个继续。</summary>
+		private bool _tourLoop;
+
+		private long[] _tourFrequencies = new long[0];
+		private float[] _tourLevels = new float[0];
+
+		/// <summary>当前停在列表里的第几个，从零开始。</summary>
+		private int _tourIndex;
+
+		/// <summary>循环巡听到第几轮，从 1 开始。</summary>
+		private int _tourRound = 1;
+
+		/// <summary>本次会话一共停过几个台。跳过也算停过，因为用户听了那一瞬间。</summary>
+		private int _tourListened;
+
+		private Timer _tourTimer;
+
+		/// <summary>本步的到期时刻。用时刻而不是倒数拍数：定时器偶有抖动，倒数会越走越偏。</summary>
+		private DateTime _tourDeadline;
+
+		private DateTime _tourStartedAt;
+
+		/// <summary>巡听开始前的频率、频谱中心、静音与守听状态，收摊时照原样还回去。</summary>
+		private long _tourOriginFrequency;
+		private long _tourOriginCenter;
+		private bool _tourOriginMuted;
+		private int _tourOriginWatchMode = -1;
+
+		/// <summary>
+		/// 本步设定之后读回来的频率。用户一动手就会被比较出来：
+		/// 我们只在这一步开始时写过一次，之后它自己变了，只能是有人调了。
+		/// </summary>
+		private long _tourStepFrequency;
+
+		/// <summary>
+		/// 裸 F9：巡听当前波段。Ctrl+F9：循环巡听。
+		/// 会话进行中按同一个键就是停 —— 与扫描、全扫的习惯一致，不用另记一个停的键。
+		/// </summary>
+		private void ToggleListenTour(bool loop)
+		{
+			if (this._tourActive)
+			{
+				// 还在扫描阶段就停：回到原位，因为一个台都还没开始听。
+				// 已经在听了就停：停在当前这个台（他是主动停的，说明这个台还想继续听）。
+				this.StopListenTour(true, !this._tourListening, this._tourListening ? "key" : "scan");
+				return;
+			}
+			if (this._sweepActive)
+			{
+				this._accessibilityAnnouncer.Announce("正在全频段扫描，先按 S 或 Escape 停止，再开巡听", false);
+				return;
+			}
+			if (this._scanActive)
+			{
+				// 普通扫描进行中按 F9 就是停，保持 1.7.x 以来的原行为。
+				this.StopBandScan(true, true);
+				return;
+			}
+			if (this._audioRecorder != null)
+			{
+				// 与全扫、清空数据同一个口径：录音必须由用户自己停。
+				// 替他停只会让他回来发现文件被腰斩，还不知道为什么。
+				this._accessibilityAnnouncer.Announce("正在录音，先按 Ctrl 加 R 停止录音，再开巡听", false);
+				return;
+			}
+
+			this._tourActive = true;
+			this._tourPending = true;
+			this._tourListening = false;
+			// 从按下这一下开始计时。放在扫描之后的话，"没信号"那条日志会用
+			// DateTime.MinValue 相减，写出一个荒唐的秒数。
+			this._tourStartedAt = DateTime.Now;
+			this._tourLoop = loop;
+			this._tourIndex = 0;
+			this._tourRound = 1;
+			this._tourListened = 0;
+			this._tourFrequencies = new long[0];
+			this._tourLevels = new float[0];
+
+			// 基准必须在扫描开始前取。扫描会把频率和中心挪到最后一片，
+			// 到那时再取，收摊还原的就是扫描中途的位置，不是用户原来所在的地方。
+			this._tourOriginFrequency = this.Frequency;
+			this._tourOriginCenter = (this.spectrumAnalyzer != null) ? this.spectrumAnalyzer.CenterFrequency : 0L;
+			this._tourOriginMuted = this._vfo.Muted;
+			this._tourOriginWatchMode = -1;
+			if (this._watchMode != 0)
+			{
+				// 守听全程盯着一个频点，巡听每个台都在动，两个一起跑只会互相打架。
+				// 与全扫一样：先关掉记下来，走的时候还回去。
+				this._tourOriginWatchMode = this._watchMode;
+				this._watchMode = 0;
+			}
+
+			this.ToggleBandScan(false);
+			if (!this._scanActive)
+			{
+				// 扫描没能起来（没有可扫的波段、频谱没准备好、设备不能调谐）。
+				// 原因它自己已经念过了，这里只把会话收回，不留一个半开的状态 ——
+				// 否则下一次按 F9 会变成"停止"而不是"开始"。
+				this.AbortTourState(true);
+			}
+		}
+
+		/// <summary>
+		/// 扫描阶段跑完，接着进试听阶段。由 FinishScanRound 调用。
+		/// 这里不调 StopBandScan：那条路会还原频率与中心（巡听正要拿它们当基准）、
+		/// 会把结果并入列表并播"上下键浏览"，与巡听的开场撞车。
+		/// </summary>
+		private void BeginTourListening()
+		{
+			this._tourPending = false;
+			this.AbandonScanStage();
+
+			int count = this._scanFoundFrequencies.Count;
+			if (count == 0)
+			{
+				this.RestoreTourOrigin();
+				this.AbortTourState(true);
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("TOUR stop reason=empty elapsed=" + (int)(DateTime.Now - this._tourStartedAt).TotalSeconds);
+				}
+				this._accessibilityAnnouncer.Announce("这个波段的频率范围里没有明显信号", false);
+				return;
+			}
+
+			this._tourFrequencies = this._scanFoundFrequencies.ToArray();
+			this._tourLevels = this._scanFoundLevels.ToArray();
+			this.SortTourByStrength();
+
+			// 结果并入信号列表，听完之后按 F8 还能翻、还能导出。
+			// 但 LoadScanResultsIntoSignalList 末尾会把列表设成激活、接管方向键，
+			// 而巡听正要用空格和左方向键，所以立刻把激活状态收回 —— 数据留着，键盘不留。
+			this.LoadScanResultsIntoSignalList(false);
+			this._signalListActive = false;
+
+			this._tourListening = true;
+			this._tourStartedAt = DateTime.Now;
+			this.EnsureTourTimer();
+			this._accessibilityAnnouncer.Announce(this.BuildTourStartText(), false);
+			this.BeginTourStop("stay");
+		}
+
+		/// <summary>
+		/// 把扫描阶段就地收掉：停定时器、清样本、置非激活。
+		/// 不还原位置、不播报，这两件事归巡听自己管。
+		/// </summary>
+		private void AbandonScanStage()
+		{
+			if (this._scanTimer != null)
+			{
+				this._scanTimer.Stop();
+				this._scanTimer.Tick -= this.ScanTimerTick;
+				this._scanTimer.Dispose();
+				this._scanTimer = null;
+			}
+			this._scanActive = false;
+			this._scanSampling = false;
+			this._scanSampleFrequencies.Clear();
+			this._scanSampleLevels.Clear();
+		}
+
+		/// <summary>
+		/// 按强度从强到弱排序。存活的电平可能含 NaN（跨片底噪对不齐时有），
+		/// 全部排到最后：NaN 比较永远为假，不单独处理会得到无法预期的顺序。
+		/// 重新分配数组而不是原地交换 —— 原地交换会让正在读的地方看到半新半旧。
+		/// </summary>
+		private void SortTourByStrength()
+		{
+			int count = this._tourFrequencies.Length;
+			int[] order = new int[count];
+			for (int i = 0; i < count; i++)
+			{
+				order[i] = i;
+			}
+			Array.Sort(order, delegate(int a, int b)
+			{
+				float left = (a < this._tourLevels.Length) ? this._tourLevels[a] : float.NaN;
+				float right = (b < this._tourLevels.Length) ? this._tourLevels[b] : float.NaN;
+				bool leftInvalid = float.IsNaN(left);
+				bool rightInvalid = float.IsNaN(right);
+				if (leftInvalid || rightInvalid)
+				{
+					if (leftInvalid && rightInvalid)
+					{
+						return a.CompareTo(b);
+					}
+					return leftInvalid ? 1 : -1;
+				}
+				int compare = right.CompareTo(left);
+				if (compare != 0)
+				{
+					return compare;
+				}
+				// 强度并列时按原顺序收尾，保证同一份数据排两遍结果一致。
+				return a.CompareTo(b);
+			});
+			long[] frequencies = new long[count];
+			float[] levels = new float[count];
+			for (int i = 0; i < count; i++)
+			{
+				frequencies[i] = this._tourFrequencies[order[i]];
+				levels[i] = (order[i] < this._tourLevels.Length) ? this._tourLevels[order[i]] : float.NaN;
+			}
+			this._tourFrequencies = frequencies;
+			this._tourLevels = levels;
+		}
+
+		/// <summary>停在当前这一个台，重新起三十秒计时。action 只用于日志（stay / next / prev）。</summary>
+		private void BeginTourStop(string action)
+		{
+			if (!this._tourListening || this._tourIndex < 0 || this._tourIndex >= this._tourFrequencies.Length)
+			{
+				return;
+			}
+			long frequency = this._tourFrequencies[this._tourIndex];
+			// 中心搬到峰上。只动 VFO 不行：峰离开频谱中心超过半个显示带宽，解调出来的就不是它了；
+			// 扫描本来也是"移中心、VFO 跟着走"（MoveScanToCurrentTile），这里与它一致。
+			bool suppressBandConstraint = this._suppressBandConstraint;
+			this._suppressBandConstraint = true;
+			try
+			{
+				this.UpdateCenterFrequency(frequency, true, false);
+				// UpdateCenterFrequency 是"整体平移"：中心走多少、VFO 跟着走多少，两者的间距不变。
+				// 可用户平时 VFO 与中心本来就不重合 —— 前端 IF 偏移让两者差着十几到四十多万赫兹，
+				// 平移之后 VFO 仍差那一截：人停在峰上，耳朵收着的却是隔壁。1.8.7 首测就是这个毛病。
+				// 所以中心搬完再补一刀，把 VFO 精确落到峰上。
+				// 目标必须是原始的峰，不能取中心：中心有硬下限（usableSpectrumWidth × tuningLimit，
+				// 2.16 兆采样时是 864 千赫），中波段五百多千赫的峰搬不过去，中心被抬到 864 千赫。
+				// 拿中心当目标，VFO 就跟着被抬走 —— 1.8.8 首测就是这么错的，528.9 千赫的台被拽到 864。
+				// 峰搬不过去不要紧，它与中心的距离仍在半个带宽以内，解调照样对准它。
+				if (this.Frequency != frequency)
+				{
+					this.Frequency = frequency;
+				}
+			}
+			finally
+			{
+				this._suppressBandConstraint = suppressBandConstraint;
+			}
+			// 读回实际值：波段约束或调谐范围可能把边界上的峰钳一下（补刀也会跟着钳），
+			// 后面靠"频率变了没有"判断用户插没插手，必须跟我们设下去的一致。
+			// 日志里 freq 与 actual 应当相等；不等就是还有东西在钳 VFO。
+			this._tourStepFrequency = this.Frequency;
+			if (!this._tourOriginMuted)
+			{
+				// 扫描把它静音了，停下来的这一刻必须放开，否则停下来也是哑的。
+				this._vfo.Muted = false;
+				this.UpdateMuteButton();
+			}
+			this._tourDeadline = DateTime.Now.AddSeconds(TourStaySeconds);
+			this._tourListened++;
+			this._accessibilityAnnouncer.Announce(this.BuildTourStopText(), false);
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				float level = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
+				this._accessibilityAnnouncer.Diag("TOUR step index=" + (this._tourIndex + 1) + "/" + this._tourFrequencies.Length + " round=" + this._tourRound + " freq=" + frequency + " actual=" + this._tourStepFrequency + " level=" + MainForm.FormatDbForDiag(level) + " action=" + action);
+			}
+		}
+
+		/// <summary>往后走一个。到末尾时：循环就回第一个，不循环就收摊。</summary>
+		private void AdvanceTour(string action)
+		{
+			int next = this._tourIndex + 1;
+			if (next < this._tourFrequencies.Length)
+			{
+				this._tourIndex = next;
+				this.BeginTourStop(action);
+				return;
+			}
+			if (this._tourLoop)
+			{
+				this._tourRound++;
+				this._tourIndex = 0;
+				// 循环时安静得让人以为程序卡了，换轮要报一句，和扫描每轮报进度同一个道理。
+				this._accessibilityAnnouncer.Announce("第 " + this._tourRound + " 轮，共 " + this._tourFrequencies.Length + " 个", false);
+				this.BeginTourStop(action);
+				return;
+			}
+			this.StopListenTour(true, true, "done");
+		}
+
+		/// <summary>往回走一个。已经第一个了就说明一声，不重开计时 —— 重开等于把三十秒重来一遍，人会以为按错了。</summary>
+		private void TourPrevious()
+		{
+			if (this._tourIndex <= 0)
+			{
+				this._accessibilityAnnouncer.Announce("已经是第一个了", false);
+				return;
+			}
+			this._tourIndex--;
+			this.BeginTourStop("prev");
+		}
+
+		private void TourTimerTick(object sender, EventArgs e)
+		{
+			if (!this._tourListening)
+			{
+				this.DisposeTourTimer();
+				return;
+			}
+			// 打开了列表或读屏区，说明他想用键盘翻东西，巡听立刻让位。
+			// 不让的话，三十秒一到它会把频率跳走，而他正在看列表，完全不知道为什么。
+			if (this._signalListActive || this._recordingListActive || this._favoriteListActive
+				|| this._spectrumReaderActive || this._waterfallReaderActive)
+			{
+				this.StopListenTour(true, false, "ui");
+				return;
+			}
+			// 我们自己只在这一步开始时写过一次频率，之后它自己变了，只能是用户调的。
+			// 扫描遇到这个会中止，巡听不能：巡听本来就是边听边操作的。
+			// 这里的取舍是尊重手动 —— 立刻收摊，不要再等三十秒把他的频率抢回去。
+			if (this.Frequency != this._tourStepFrequency)
+			{
+				this.StopListenTour(true, false, "manual");
+				return;
+			}
+			if (DateTime.Now < this._tourDeadline)
+			{
+				return;
+			}
+			this.AdvanceTour("next");
+		}
+
+		/// <summary>
+		/// 停止巡听。reason 只用于日志与收尾说法：
+		///   done（自然听完）  esc / key（用户按键停）  manual（用户调了频率）  scan（扫描阶段就停）
+		/// restore 为真时连同频率与中心一起还原；为假时停在当前这个地方。
+		/// </summary>
+		private void StopListenTour(bool announce, bool restore, string reason)
+		{
+			if (!this._tourActive && !this._tourListening)
+			{
+				return;
+			}
+			int listened = this._tourListened;
+			int total = this._tourFrequencies.Length;
+			int index = this._tourIndex;
+			int elapsed = (this._tourStartedAt > DateTime.MinValue) ? (int)(DateTime.Now - this._tourStartedAt).TotalSeconds : 0;
+			string stoppedFrequency = (index >= 0 && index < this._tourFrequencies.Length) ? this._accessibilityAnnouncer.FormatFrequency(this._tourFrequencies[index]) : null;
+
+			// 扫描阶段被外面停掉时，扫描定时器可能还在跑，先收掉，否则它接着跳频率。
+			this._tourListening = false;
+			if (this._scanActive)
+			{
+				this.AbandonScanStage();
+			}
+			this.DisposeTourTimer();
+
+			if (restore)
+			{
+				this.RestoreTourOrigin();
+			}
+			else
+			{
+				// 停在当前台，声音照常放着，但静音状态要还给用户原来那样：
+				// 他本来是静音进来的，出去之后声音一直开着就莫名其妙了。
+				this._vfo.Muted = this._tourOriginMuted;
+				this.UpdateMuteButton();
+			}
+
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("TOUR stop reason=" + reason + " listened=" + listened + " total=" + total + " index=" + (index + 1) + " elapsed=" + elapsed + " restored=" + (restore ? "1" : "0") + " loop=" + (this._tourLoop ? "1" : "0") + " band=" + this._activeBandIndex + " freq=" + this.Frequency + " center=" + ((this.spectrumAnalyzer != null) ? this.spectrumAnalyzer.CenterFrequency : 0L) + " muted=" + (this._vfo.Muted ? "1" : "0"));
+			}
+
+			this._tourActive = false;
+			this._tourPending = false;
+			this._tourFrequencies = new long[0];
+			this._tourLevels = new float[0];
+			this.RestoreTourWatch();
+
+			if (!announce)
+			{
+				return;
+			}
+			StringBuilder stringBuilder = new StringBuilder();
+			if (reason == "done")
+			{
+				stringBuilder.Append("巡听结束，听了 ").Append(listened).Append(" 个，用了 ").Append(MainForm.DescribeTourElapsed(elapsed));
+			}
+			else
+			{
+				stringBuilder.Append("已停止巡听");
+				if (stoppedFrequency != null)
+				{
+					stringBuilder.Append("，停在第 ").Append(index + 1).Append(" 个，").Append(stoppedFrequency);
+				}
+			}
+			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+		}
+
+		/// <summary>
+		/// 按键入口：随时试听阶段生效，只吃裸空格与裸左方向键。
+		/// 带修饰键的一概不碰 —— Ctrl+Shift+左是步进档位，Shift+方向键是精调，
+		/// 巡听把它们吃掉的话，边听边微调这件最常用的事就废了。
+		/// </summary>
+		private bool HandleTourKey(Keys key, bool ctrl, bool shift, bool alt)
+		{
+			if (!this._tourListening)
+			{
+				return false;
+			}
+			if (ctrl || shift || alt)
+			{
+				return false;
+			}
+			// 列表与读屏区把空格当"调到此处"、把左右键当翻页，这里必须让开。
+			// 定时器会在下一拍把巡听停掉，两者不会长期并存。
+			if (this._signalListActive || this._recordingListActive || this._favoriteListActive
+				|| this._spectrumReaderActive || this._waterfallReaderActive)
+			{
+				return false;
+			}
+			if (key == Keys.Space)
+			{
+				this.AdvanceTour("skip");
+				return true;
+			}
+			if (key == Keys.Left)
+			{
+				this.TourPrevious();
+				return true;
+			}
+			return false;
+		}
+
+		/// <summary>会话状态清空，不播报、不动频率。扫描阶段被外面停掉（Escape、波段变化）时也走这里。</summary>
+		private void AbortTourState(bool restoreWatch)
+		{
+			this._tourActive = false;
+			this._tourPending = false;
+			this._tourListening = false;
+			this.DisposeTourTimer();
+			this._tourFrequencies = new long[0];
+			this._tourLevels = new float[0];
+			if (restoreWatch)
+			{
+				this.RestoreTourWatch();
+			}
+		}
+
+		/// <summary>
+		/// 守听该还回去。只在进来时确实关过才还（_tourOriginWatchMode 大于零），
+		/// 本来就没开的不去碰 —— 把没开的说成"恢复"会让人以为守听自己开了。
+		/// </summary>
+		private void RestoreTourWatch()
+		{
+			if (this._tourOriginWatchMode > 0)
+			{
+				this._watchMode = this._tourOriginWatchMode;
+				this._tourOriginWatchMode = -1;
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("TOUR watch resume mode=" + this._watchMode);
+				}
+			}
+		}
+
+		/// <summary>
+		/// 还原开始巡听前的位置。顺序与扫描一致：先中心（setVFO 传 false，不动 VFO），再 VFO，
+		/// 全程抑制波段约束，否则跨段钳位会把人拉回段下限。
+		/// </summary>
+		private void RestoreTourOrigin()
+		{
+			bool suppressBandConstraint = this._suppressBandConstraint;
+			this._suppressBandConstraint = true;
+			try
+			{
+				if (this._tourOriginCenter > 0L && this.spectrumAnalyzer != null)
+				{
+					this.UpdateCenterFrequency(this._tourOriginCenter, false, false);
+				}
+				if (this._tourOriginFrequency > 0L)
+				{
+					this.SetFrequency(this._tourOriginFrequency, false);
+				}
+			}
+			finally
+			{
+				this._suppressBandConstraint = suppressBandConstraint;
+			}
+			this._vfo.Muted = this._tourOriginMuted;
+			this.UpdateMuteButton();
+		}
+
+		private void EnsureTourTimer()
+		{
+			if (this._tourTimer != null)
+			{
+				return;
+			}
+			this._tourTimer = new Timer();
+			this._tourTimer.Interval = TourTickMs;
+			this._tourTimer.Tick += this.TourTimerTick;
+			this._tourTimer.Start();
+		}
+
+		private void DisposeTourTimer()
+		{
+			if (this._tourTimer == null)
+			{
+				return;
+			}
+			this._tourTimer.Stop();
+			this._tourTimer.Tick -= this.TourTimerTick;
+			this._tourTimer.Dispose();
+			this._tourTimer = null;
+		}
+
+		/// <summary>
+		/// 开场。要说三件事：有几个、每个停多久、一共大概多久，然后给三个键。
+		/// 一共多久必须念：三十秒乘信号数，一个二十多个信号的波段就是一整段十到十几分钟，
+		/// 不说清，人听到一半以为程序卡住了。
+		/// </summary>
+		private string BuildTourStartText()
+		{
+			int count = this._tourFrequencies.Length;
+			StringBuilder stringBuilder = new StringBuilder();
+			stringBuilder.Append("发现 ").Append(count).Append(" 个信号，每个停 ").Append(TourStaySeconds).Append(" 秒，一共 ");
+			stringBuilder.Append(MainForm.DescribeTourElapsed(count * TourStaySeconds));
+			if (this._tourLoop)
+			{
+				stringBuilder.Append("，循环巡听");
+			}
+			stringBuilder.Append("。空格跳到下一个，左方向键回上一个，Escape 停止");
+			return stringBuilder.ToString();
+		}
+
+		/// <summary>停下时说这一句：第几个、共几个、频率、判语与分贝。</summary>
+		private string BuildTourStopText()
+		{
+			StringBuilder stringBuilder = new StringBuilder();
+			stringBuilder.Append("第 ").Append(this._tourIndex + 1).Append(" 个，共 ").Append(this._tourFrequencies.Length).Append(" 个，");
+			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequency(this._tourFrequencies[this._tourIndex]));
+			float level = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
+			if (!float.IsNaN(level))
+			{
+				string verdict = this.DescribeLevel(level);
+				if (verdict != null)
+				{
+					stringBuilder.Append('，').Append(verdict);
+				}
+				stringBuilder.Append('，').Append(MainForm.FormatDecibels(level));
+			}
+			return stringBuilder.ToString();
+		}
+
+		/// <summary>时长说成人话：不到一分钟按秒，超过按"几分几秒"。不四舍五入到分钟，三十秒的零头也要说。</summary>
+		private static string DescribeTourElapsed(int seconds)
+		{
+			if (seconds < 0)
+			{
+				seconds = 0;
+			}
+			if (seconds < 60)
+			{
+				return seconds + " 秒";
+			}
+			int minutes = seconds / 60;
+			int rest = seconds % 60;
+			if (rest == 0)
+			{
+				return minutes + " 分钟";
+			}
+			return minutes + " 分 " + rest + " 秒";
+		}
+	}
+}
