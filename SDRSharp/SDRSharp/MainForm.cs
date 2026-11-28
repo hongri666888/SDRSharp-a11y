@@ -3913,6 +3913,17 @@ namespace SDRSharp
 								this._owner.RefreshSignalListByKey();
 							}
 							break;
+						// L 只在列表里改排序，不动全局的解调模式（裸 L 是 LSB）。
+						case Keys.L:
+							if (ctrl || shift || alt)
+							{
+								signalListHandled = false;
+							}
+							else
+							{
+								this._owner.ToggleSignalListSort();
+							}
+							break;
 						case Keys.P:
 							if (ctrl && !shift && !alt)
 							{
@@ -7696,7 +7707,7 @@ namespace SDRSharp
 			}
 			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。";
 			text += "F5 打开或关闭收藏列表：上下键浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，Escape 退出。";
-			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，Escape 退出。";
+			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，L 在按强度和按频率之间切换排序，进列表默认按强度，Escape 退出。";
 			text += "F10 打开或关闭录音列表：上下键浏览，Home 和 End 到两端，回车用系统播放器播放，Escape 退出。列表在打开那一刻扫描文件夹，刚录完的文件退出再按一次就能看到。";
 			text += "F9 扫描当前波段内的全部频率，Ctrl 加 F9 是循环扫描，Escape 停止或者让位；扫描结果会进入信号列表。";
 			text += "Ctrl 加 Shift 加 E 把信号列表存成文本文件，放在程序目录的信号列表文件夹里，扫描结果离开列表或退出程序都还在；文件名带时分秒，每按一次新增一个文件。";

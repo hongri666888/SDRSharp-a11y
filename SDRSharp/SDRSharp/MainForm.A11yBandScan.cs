@@ -646,6 +646,8 @@ namespace SDRSharp
 			this._signalListSnapshotAt = DateTime.Now;
 			this._signalListCursor = 0;
 			this._signalListSource = MainForm.SignalListSource.Scan;
+			// 扫描结果刚按强度降序排好，排序状态跟着归位，免得继承上次进列表时的“按频率”。
+			this._signalListSort = MainForm.SignalListSort.Strength;
 			this._signalListActive = true;
 			this._scanFoundFrequencies.Clear();
 			this._scanFoundLevels.Clear();

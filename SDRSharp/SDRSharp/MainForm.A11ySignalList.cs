@@ -62,6 +62,18 @@ namespace SDRSharp
 		private SignalListSource _signalListSource;
 
 		/// <summary>
+		/// 当前的排序方式。默认按强度，与扫描结果、启动播报里的“最强的是”同一口径；
+		/// 按频率只改显示顺序，不改扫描结果本身。
+		/// </summary>
+		private SignalListSort _signalListSort = MainForm.SignalListSort.Strength;
+
+		private enum SignalListSort
+		{
+			Strength,
+			Frequency
+		}
+
+		/// <summary>
 		/// F8：在当前显示带宽内列出高于底噪的信号，用上下键在信号之间跳。
 		/// 与 F6 频谱区、F7 瀑布区互斥——三个读屏区会抢同一批方向键。
 		/// </summary>
@@ -111,7 +123,7 @@ namespace SDRSharp
 			{
 				stringBuilder.Append("，最强的是 ").Append(this.DescribeSignalListEntry(0));
 			}
-			stringBuilder.Append(this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，R 刷新，Ctrl 加 Shift 加 E 保存成文件，F1 听快捷键，Escape 退出"));
+			stringBuilder.Append(this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，R 刷新，L 切换按频率还是按强度排序，Ctrl 加 Shift 加 E 保存成文件，F1 听快捷键，Escape 退出"));
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 		}
 
@@ -139,6 +151,9 @@ namespace SDRSharp
 			{
 				this._signalListCursor = 0;
 			}
+			// 重扫后必须按当前排序重新排一遍，否则用户停在“按频率”上，
+			// 按一次 R 就悄悄变回强度序，而播报里还说在按频率。
+			this.ApplySignalListSort();
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SIGNAL LIST refresh count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " bins=" + this._signalListBinCount + " center=" + this._signalListCenterFrequency + " merge=" + this.ResolveSignalMergeWidth() + " band=" + this._activeBandIndex + " rejected=" + this._signalRejectedCount + " rej=" + this._signalRejectedSample);
@@ -478,7 +493,89 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("已刷新，当前范围内没有明显信号", false);
 				return;
 			}
-			this._accessibilityAnnouncer.Announce("已刷新，共 " + this._signalListFrequencies.Length + " 个信号，最强的是 " + this.DescribeSignalListEntry(0), false);
+			string firstWord = (this._signalListSort == MainForm.SignalListSort.Frequency) ? "最低的是 " : "最强的是 ";
+			this._accessibilityAnnouncer.Announce("已刷新，共 " + this._signalListFrequencies.Length + " 个信号，" + firstWord + this.DescribeSignalListEntry(0), false);
+		}
+
+		/// <summary>
+		/// L：在“按强度”和“按频率”之间切换。只重排显示顺序，不动扫描结果。
+		/// 切换后游标回到第 1 个——序号和条目必须一起换，否则人还停在旧序号上，
+		/// 听见的却是另一个台。退出列表复位成按强度，下次进来不用记上次怎么排的。
+		/// </summary>
+		private void ToggleSignalListSort()
+		{
+			bool refreshed = this.EnsureSignalListFresh();
+			if (this._signalListFrequencies.Length == 0)
+			{
+				this._accessibilityAnnouncer.Announce(refreshed ? "频率已变化，已重新扫描，当前范围内没有明显信号" : "列表里没有信号，可以调整频率或带宽后按 R 刷新", false);
+				return;
+			}
+			this._signalListSort = (this._signalListSort == MainForm.SignalListSort.Strength) ? MainForm.SignalListSort.Frequency : MainForm.SignalListSort.Strength;
+			this.ApplySignalListSort();
+			this._signalListCursor = 0;
+			string order = (this._signalListSort == MainForm.SignalListSort.Frequency) ? "已按频率排序，从低到高" : "已按强度排序，从强到弱";
+			if (refreshed)
+			{
+				this._accessibilityAnnouncer.Announce("频率已变化，列表已重新扫描，" + order + "，" + this.BuildSignalListCursorText(), false);
+				return;
+			}
+			this._accessibilityAnnouncer.Announce(order + "，" + this.BuildSignalListCursorText(), false);
+		}
+
+		/// <summary>
+		/// 按当前排序方式重排快照。两种顺序都要能排，不能只排一种：
+		/// 从按频率切回按强度时，数组已经是频率序，不重排就等于播报在说谎。
+		/// 一律重新分配两个数组，不在原地交换——描述与调谐随时在读它们，
+		/// 原地逐对换会让某次按键读到半新半旧的组合。
+		/// </summary>
+		private void ApplySignalListSort()
+		{
+			int count = this._signalListFrequencies.Length;
+			if (count < 2 || this._signalListLevels.Length != count)
+			{
+				return;
+			}
+			bool byFrequency = (this._signalListSort == MainForm.SignalListSort.Frequency);
+			int[] order = new int[count];
+			for (int i = 0; i < count; i++)
+			{
+				order[i] = i;
+			}
+			Array.Sort(order, delegate(int a, int b)
+			{
+				int result;
+				if (byFrequency)
+				{
+					result = this._signalListFrequencies[a].CompareTo(this._signalListFrequencies[b]);
+				}
+				else
+				{
+					float left = this._signalListLevels[a];
+					float right = this._signalListLevels[b];
+					bool leftInvalid = float.IsNaN(left);
+					bool rightInvalid = float.IsNaN(right);
+					if (leftInvalid || rightInvalid)
+					{
+						// 读不到电平的排最后：它连“谁更响”都无从比较。
+						result = leftInvalid.CompareTo(rightInvalid);
+					}
+					else
+					{
+						result = right.CompareTo(left);
+					}
+				}
+				// 同值按原序号收尾：排序必须可重复，同一次快照排两遍结果要一样。
+				return (result != 0) ? result : a.CompareTo(b);
+			});
+			long[] frequencies = new long[count];
+			float[] levels = new float[count];
+			for (int i = 0; i < count; i++)
+			{
+				frequencies[i] = this._signalListFrequencies[order[i]];
+				levels[i] = this._signalListLevels[order[i]];
+			}
+			this._signalListFrequencies = frequencies;
+			this._signalListLevels = levels;
 		}
 
 		private void ExitSignalList(bool announce = true)
@@ -494,6 +591,7 @@ namespace SDRSharp
 			this._signalListNoiseDb = float.NaN;
 			this._signalListSnapshotMade = false;
 			this._signalListSource = MainForm.SignalListSource.Live;
+			this._signalListSort = MainForm.SignalListSort.Strength;
 			this._signalListCursor = 0;
 			if (announce)
 			{
