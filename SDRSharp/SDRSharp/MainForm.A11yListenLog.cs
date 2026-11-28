@@ -180,7 +180,7 @@ namespace SDRSharp
 			line.Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
 			line.Append(" | ").Append(frequency.ToString(CultureInfo.InvariantCulture));
 			line.Append(" | ").Append(detector.ToString());
-			line.Append(" | ").Append(this.DescribeDetectorName(detector));
+			line.Append(" | ").Append(MainForm.StripDetectorPrefix(detector, this.DescribeDetectorName(detector)));
 			line.Append(" | ").Append(string.IsNullOrEmpty(stationName) ? "-" : stationName);
 			line.Append(" | ").Append(source);
 			line.Append(" | ").Append(MainForm.FormatRecordingDuration(seconds));
@@ -320,9 +320,24 @@ namespace SDRSharp
 			{
 				text.Append("，").Append(this._accessibilityAnnouncer.FormatFrequency(frequency));
 			}
-			if (!string.IsNullOrEmpty(parts[3]))
+			string modeText = (parts.Length > 3) ? parts[3] : string.Empty;
+			if (parts.Length > 2 && !string.IsNullOrEmpty(parts[2]))
 			{
-				text.Append("，").Append(parts[3]);
+				// 老行是「WFM | WFM 宽带调频」，新行是「WFM | 宽带调频」，
+				// 这里统一念成全名，也不重复。
+				string modePrefix = parts[2] + " ";
+				if (string.IsNullOrEmpty(modeText))
+				{
+					modeText = parts[2];
+				}
+				else if (!modeText.StartsWith(modePrefix, StringComparison.Ordinal))
+				{
+					modeText = modePrefix + modeText;
+				}
+			}
+			if (!string.IsNullOrEmpty(modeText))
+			{
+				text.Append("，").Append(modeText);
 			}
 			if (parts.Length > 4 && !string.IsNullOrEmpty(parts[4]) && parts[4] != "-")
 			{
@@ -374,6 +389,29 @@ namespace SDRSharp
 				return string.IsNullOrEmpty(name) ? buttons[i].Text : name;
 			}
 			return detector.ToString();
+		}
+
+		/// <summary>
+		/// 写文件时去掉开头的枚举缩写。可访问名是「WFM 宽带调频」，而第三列
+		/// 已经单独写了 WFM，照抄进去一行里就有两个 WFM。名字若只有缩写，
+		/// 原样留着，别把这一格写空。
+		/// </summary>
+		private static string StripDetectorPrefix(SDRSharp.Radio.DetectorType detector, string name)
+		{
+			if (string.IsNullOrEmpty(name))
+			{
+				return string.Empty;
+			}
+			string prefix = detector.ToString() + " ";
+			if (name.StartsWith(prefix, StringComparison.Ordinal))
+			{
+				string trimmed = name.Substring(prefix.Length).Trim();
+				if (trimmed.Length > 0)
+				{
+					return trimmed;
+				}
+			}
+			return name;
 		}
 	}
 }

@@ -513,6 +513,9 @@ namespace SDRSharp
 			this._signalListSort = (this._signalListSort == MainForm.SignalListSort.Strength) ? MainForm.SignalListSort.Frequency : MainForm.SignalListSort.Strength;
 			this.ApplySignalListSort();
 			this._signalListCursor = 0;
+			// 排序在耳朵上只有一句“已按什么排序”，事后无法判断数组到底排没排、
+			// 排的是哪一种序，所以把序、条数和第一条的频率与电平一起记下来。
+			this._accessibilityAnnouncer.Diag("SIGNAL LIST sort=" + ((this._signalListSort == MainForm.SignalListSort.Frequency) ? "frequency" : "strength") + " count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " first=" + ((this._signalListFrequencies.Length > 0) ? this._signalListFrequencies[0] : 0L) + " level=" + ((this._signalListLevels.Length > 0) ? this._signalListLevels[0] : float.NaN));
 			string order = (this._signalListSort == MainForm.SignalListSort.Frequency) ? "已按频率排序，从低到高" : "已按强度排序，从强到弱";
 			if (refreshed)
 			{
