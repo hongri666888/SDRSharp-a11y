@@ -430,6 +430,7 @@ namespace SDRSharp
 			{
 				this._watchRecordByWatch = false;
 				this._watchSignalPresent = false;
+				this.NoteListenLogWatchEvent(false);
 				this.WatchDiag("WATCH fall stop record level=" + MainForm.FormatDbForDiag(level));
 				// 停录这句本身就带"信号消失"，还要报时长和文件位置。
 				// 拆成两句念会变成两条互不相干的短句，听的人还得自己拼。
@@ -439,6 +440,7 @@ namespace SDRSharp
 			if (!this._watchSignalPresent && this._watchSignalSamples >= MainForm.WatchConfirmSamples)
 			{
 				this._watchSignalPresent = true;
+				this.NoteListenLogWatchEvent(true);
 				bool allowed = this.CanAnnounceWatchEvent();
 				this.WatchDiag("WATCH rise level=" + MainForm.FormatDbForDiag(level) + " verdict=" + verdict + " announce=" + (allowed ? "1" : "0"));
 				if (allowed)
@@ -455,6 +457,7 @@ namespace SDRSharp
 			if (this._watchSignalPresent && this._watchQuietSamples >= MainForm.WatchConfirmSamples)
 			{
 				this._watchSignalPresent = false;
+				this.NoteListenLogWatchEvent(false);
 				bool allowed = this.CanAnnounceWatchEvent();
 				this.WatchDiag("WATCH fall level=" + MainForm.FormatDbForDiag(level) + " verdict=" + verdict + " announce=" + (allowed ? "1" : "0"));
 				if (allowed)

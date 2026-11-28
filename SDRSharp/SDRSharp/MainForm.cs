@@ -4340,6 +4340,10 @@ namespace SDRSharp
 					case Keys.NumPad0:
 						this.ResetPpmCorrectionForKeyboard();
 						return true;
+					// 收听日志摘要（M35）：3 与日志、录音一类"事后回看"的东西归在一起。
+					case Keys.D3:
+						this.AnnounceListenLogSummary();
+						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
 						return true;
@@ -7704,6 +7708,7 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加空格 开始或停止接收。";
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
 			text += "Ctrl 加 Shift 加 X 开关守听警戒，一个键循环三态：关、只看、看并录。守听只盯你正停着的这个频率，判据和信号监视一样，连续两次读数都不是底噪才算出现信号，出现和消失各念一次，衰落期三十秒内不重复念。看并录时出现信号会自动开始录音，信号消失且已录满十秒就自动停，停的时候把时长和文件位置一起念出来。换带宽、换模式、停止接收、到录音时长上限、磁盘快满这几种情况停录后，守听退回只看，不关闭。守听录音期间按 Ctrl 加 R，这一段继续录、改成手动，再按一次才停。开着守听时按 Ctrl 加 Shift 加 I 会被忽略，因为两者判据相同，同时开只会把同一句话念两遍。";
+			text += "收听日志常开，不用记着打开：在一个频率上停留满十秒，离开时就记一条，写时间、频率、模式、台名、来源、时长和当时的信号判语。按 Ctrl 加 Shift 加 3 念摘要：今天记了几条、最后一次是什么、文件在哪个文件夹。日志按月一个文件，在程序目录的收听日志文件夹里，记事本就能看，删也是直接删文件。要关掉的话，在配置文件里把 A11y.ListenLog 改成 0。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五；要更细就按 Shift 加 F1 或 F2，每次一。";
 			text += "AM 模式下的静噪阈值可以换算成分贝：把这个数减一百五十，零就是负一百五十，一百就是负五十。NFM 是另一套刻度，只能比大小。";
 			text += "Ctrl 加 Shift 加 F5 开关自动增益。";
@@ -8373,6 +8378,9 @@ namespace SDRSharp
 		private void MainForm_Closing(object sender, CancelEventArgs e)
 		{
 			this._terminated = true;
+			// 退出时把最后一段补写。放在最前面，是因为下面马上要停流，
+			// 停流之后频率指针就不再代表刚才在听的那个台了。
+			this.CloseListenLogSegment(DateTime.Now);
 			// 关窗时先把录音收尾。不收的话 .part 永远留在磁盘上：录音不在列表里，
 			// 也播不出来，用户以为录上了，其实那段声音再也找不回来。
 			// 放在停流之前，是让音频回调先停、写线程再把队列写完，两边顺序不打架。
@@ -8660,6 +8668,7 @@ namespace SDRSharp
 			this.WatchdogTick();
 			this.SignalMeterTick();
 			this.WatchTick();
+			this.ListenLogTick();
 		}
 
 		private void iqTimer_Tick(object sender, EventArgs e)
