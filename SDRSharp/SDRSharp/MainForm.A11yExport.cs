@@ -72,11 +72,11 @@ namespace SDRSharp
 			// 留着就是一整列空白，不如不写这一列。
 			bool hasGrade = !scanExport && !float.IsNaN(this._signalListNoiseDb);
 			builder.Append("# SDR# 信号记录\r\n");
-			// 两个时间都写：数据时间说明这份记录是哪一刻的频谱，导出时间说明文件是哪一刻生成的。
-			// 列表关掉后数组还在，隔一阵再导出，两者就会拉开差距，事后看文件也不必猜。
+			// 只写数据时间，不写导出时间：文件名本身就是导出时刻（扫描-20261129-130937.txt），
+			// 表头再写一遍只是重复。两个时刻差多少仍然看得出来——文件名是导出那一刻，这一行是采样那一刻；
+			// 列表关掉后隔一阵再导出，两个会拉开，正是要让人看清的那件事。
 			DateTime taken = (this._signalListSnapshotAt == DateTime.MinValue) ? now : this._signalListSnapshotAt;
 			builder.Append("# 数据时间：").Append(taken.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("\r\n");
-			builder.Append("# 导出时间：").Append(now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("\r\n");
 			builder.Append("# 来源：").Append((this._signalListSource == MainForm.SignalListSource.Scan) ? "波段扫描" : "实时频谱快照").Append("\r\n");
 			// 单段扫描时当前的解调与带宽就是对的；全扫跨二十多段，解调逐段不同，
 			// 照抄导出这一刻的设置，就变成「十八个调频台标着 AM 六千赫」。
@@ -125,8 +125,9 @@ namespace SDRSharp
 			}
 			if (!scanExport || scanSingleBand)
 			{
-				builder.Append("# 解调：").Append(this.DescribeDetectorType(this._vfo.DetectorType)).Append("\r\n");
-				builder.Append("# 带宽：").Append(MainForm.FormatBandwidth(this.FilterBandwidth)).Append("\r\n");
+				// 单波段也合成一行：跨波段那支本来就是一个「解调与带宽」标签，
+				// 两支写法不一致时，同一个位置要认两种标签；合成后两种情况的表头行数与标签完全对齐。
+				builder.Append("# 解调与带宽：").Append(this.DescribeDetectorType(this._vfo.DetectorType)).Append('，').Append(MainForm.FormatBandwidth(this.FilterBandwidth)).Append("\r\n");
 			}
 			else
 			{
