@@ -141,6 +141,9 @@ namespace SDRSharp
 				builder.Append("# 底噪：").Append(this._signalListNoiseDb.ToString("0.0", CultureInfo.InvariantCulture)).Append(" 分贝\r\n");
 			}
 			builder.Append("# 条数：").Append(this._signalListFrequencies.Length).Append("\r\n");
+			// 行序就是列表里的显示顺序，而列表能在「按强度」和「按频率」之间切（L 键）。
+			// 文件里频率那一列不是单调的，读的人会以为排序坏了；写明按什么排的才说得清。
+			builder.Append("# 排序：").Append((this._signalListSort == MainForm.SignalListSort.Frequency) ? "按频率，从低到高" : "按强度，从强到弱").Append("\r\n");
 			builder.Append("# 列：频率(赫)\t频率\t").Append(levelHeader);
 			if (hasGrade)
 			{
