@@ -36,6 +36,12 @@ namespace SDRSharp
 		/// <summary>巡听定时器间隔。只用来判超时和检测手动调频，一百毫秒足够，不必像扫描那样二十毫秒。</summary>
 		private const int TourTickMs = 100;
 
+		/// <summary>
+		/// 搬完中心到开始计停留之间留多久。频谱要一帧新的才算数，
+		/// 拿到旧帧等于还在量上一个频率。三百五十毫秒够换两帧，人耳察觉不到。
+		/// </summary>
+		private const int TourConfirmMs = 350;
+
 		/// <summary>整个巡听会话（含扫描阶段）是否在进行。F9 再按一次以它为准。</summary>
 		private bool _tourActive;
 
@@ -57,13 +63,28 @@ namespace SDRSharp
 		/// <summary>循环巡听到第几轮，从 1 开始。</summary>
 		private int _tourRound = 1;
 
-		/// <summary>本次会话一共停过几个台。跳过也算停过，因为用户听了那一瞬间。</summary>
+		/// <summary>
+		/// 本次会话真正停下来听的台数。复核判定已消失而跳过的不算——
+		/// 那些台耳朵一下都没进，算进去会让收尾那句"听了 13 个"与实际不符。
+		/// </summary>
 		private int _tourListened;
 
 		private Timer _tourTimer;
 
 		/// <summary>本步的到期时刻。用时刻而不是倒数拍数：定时器偶有抖动，倒数会越走越偏。</summary>
 		private DateTime _tourDeadline;
+
+		/// <summary>刚搬完中心，还没确认这个台现在到底还在不在。</summary>
+		private bool _tourConfirmPending;
+
+		/// <summary>确认时刻。见 TourConfirmMs。</summary>
+		private DateTime _tourConfirmAt;
+
+		/// <summary>
+		/// 本轮连续跳过几个。连续跳满一轮说明这个波段已经静默，收摊，
+		/// 不能继续空转——循环巡听会一直念"已消失"念到天亮。
+		/// </summary>
+		private int _tourSilentSkips;
 
 		private DateTime _tourStartedAt;
 
@@ -294,9 +315,12 @@ namespace SDRSharp
 				this._vfo.Muted = false;
 				this.UpdateMuteButton();
 			}
-			this._tourDeadline = DateTime.Now.AddSeconds(TourStaySeconds);
-			this._tourListened++;
-			this._accessibilityAnnouncer.Announce(this.BuildTourStopText(), false);
+			// 先确认它现在还在不在，再决定停不停。扫描给的读数是几十秒前的快照，
+			// 航空、海事、业余这些按需发射的台，扫到之后常常早就停了，
+			// 停下来的十秒只是对着一个空频率（实测 10:09 扫到的四个台，
+			// 十点三十五分在同一段一个都测不到了）。
+			this._tourConfirmPending = true;
+			this._tourConfirmAt = DateTime.Now.AddMilliseconds(TourConfirmMs);
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				float level = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
@@ -361,11 +385,112 @@ namespace SDRSharp
 				this.StopListenTour(true, false, "manual");
 				return;
 			}
+			if (this._tourConfirmPending)
+			{
+				if (DateTime.Now < this._tourConfirmAt)
+				{
+					return;
+				}
+				this.ConfirmTourStop();
+				return;
+			}
 			if (DateTime.Now < this._tourDeadline)
 			{
 				return;
 			}
 			this.AdvanceTour("next");
+		}
+
+		/// <summary>
+		/// 停台前复核：这个频率现在比底噪高多少。测得低于门槛就跳过。
+		/// 读不到数（NaN）时按"在"处理——宁可多听一个，也不能因为一次没读到就把真台删了。
+		/// </summary>
+		private void ConfirmTourStop()
+		{
+			this._tourConfirmPending = false;
+			if (!this._tourListening || this._tourIndex < 0 || this._tourIndex >= this._tourFrequencies.Length)
+			{
+				return;
+			}
+			long frequency = this._tourFrequencies[this._tourIndex];
+			float stored = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
+			float live = this.MeasureTourLiveDelta(frequency);
+			bool gone = !float.IsNaN(live) && live < MainForm.WeakSignalDb;
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("TOUR confirm index=" + (this._tourIndex + 1) + "/" + this._tourFrequencies.Length + " round=" + this._tourRound + " freq=" + frequency + " stored=" + MainForm.FormatDbForDiag(stored) + " live=" + MainForm.FormatDbForDiag(live) + " verdict=" + (gone ? "skip" : "stay"));
+			}
+			if (gone)
+			{
+				this._tourSilentSkips++;
+				if (this._tourSilentSkips >= this._tourFrequencies.Length)
+				{
+					// 一整轮都静默了：再转下去只是一遍遍念"已消失"。
+					this._accessibilityAnnouncer.Announce("这些台现在都没有信号了，停止巡听", false);
+					this.StopListenTour(false, true, "silent");
+					return;
+				}
+				this._accessibilityAnnouncer.Announce("已消失，跳过", false);
+				this.AdvanceTour("silent");
+				return;
+			}
+			this._tourSilentSkips = 0;
+			// 复核值取代扫描值：播报和日志都用"刚才量到的"，不用几十秒前的快照。
+			if (!float.IsNaN(live) && this._tourIndex < this._tourLevels.Length)
+			{
+				this._tourLevels[this._tourIndex] = live;
+			}
+			this._tourDeadline = DateTime.Now.AddSeconds(TourStaySeconds);
+			this._tourListened++;
+			this._accessibilityAnnouncer.Announce(this.BuildTourStopText(), false);
+		}
+
+		/// <summary>
+		/// 现在这一刻，这个频率比底噪高多少分贝。同一帧里算，绝不跨帧相减。
+		/// 中心刚搬到这个台上，它就在中心附近，取左右各一个点位里的最高值，
+		/// 免得峰落在两个点位之间被读低。
+		/// </summary>
+		private float MeasureTourLiveDelta(long frequency)
+		{
+			if (this.spectrumAnalyzer == null || frequency <= 0L)
+			{
+				return float.NaN;
+			}
+			int bins = this.spectrumAnalyzer.SpectrumBinCount;
+			long leftEdge = (bins > 0) ? this.spectrumAnalyzer.GetFrequencyAtBin(0) : 0L;
+			double binWidth = (bins > 0) ? (double)this.spectrumAnalyzer.DisplayedBandwidth / (double)bins : 0.0;
+			if (bins <= 0 || leftEdge <= 0L || binWidth <= 0.0)
+			{
+				return float.NaN;
+			}
+			int bin = (int)Math.Round((double)(frequency - leftEdge) / binWidth);
+			if (bin < 0 || bin >= bins)
+			{
+				return float.NaN;
+			}
+			float noise = this.spectrumAnalyzer.GetNoiseFloorInDb();
+			if (float.IsNaN(noise))
+			{
+				return float.NaN;
+			}
+			float best = float.NaN;
+			for (int i = bin - 1; i <= bin + 1; i++)
+			{
+				if (i < 0 || i >= bins)
+				{
+					continue;
+				}
+				float level = this.spectrumAnalyzer.GetLevelInDb(i);
+				if (float.IsNaN(level))
+				{
+					continue;
+				}
+				if (float.IsNaN(best) || level > best)
+				{
+					best = level;
+				}
+			}
+			return float.IsNaN(best) ? float.NaN : (best - noise);
 		}
 
 		/// <summary>
@@ -477,6 +602,8 @@ namespace SDRSharp
 			this._tourActive = false;
 			this._tourPending = false;
 			this._tourListening = false;
+			this._tourConfirmPending = false;
+			this._tourSilentSkips = 0;
 			this.DisposeTourTimer();
 			this._tourFrequencies = new long[0];
 			this._tourLevels = new float[0];

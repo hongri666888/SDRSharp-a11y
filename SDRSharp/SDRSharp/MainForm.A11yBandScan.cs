@@ -982,7 +982,7 @@ namespace SDRSharp
 				}
 				if (this._accessibilityAnnouncer.DiagEnabled)
 				{
-					this._accessibilityAnnouncer.Diag("SCAN round end round=" + (this._scanRound - 1) + " found=" + found + " voteRounds=" + this._scanVoteRounds + " kept=" + this.CountScanVoteKept() + " noise=" + this.spectrumAnalyzer.GetNoiseFloorInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " span=" + this.spectrumAnalyzer.GetSpectrumSpanInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " rejected=" + this._signalRejectedCount + " dc=" + this._signalRejectedDcCount + " rej=" + this._signalRejectedSample + " list=" + roundList);
+					this._accessibilityAnnouncer.Diag("SCAN round end round=" + (this._scanRound - 1) + " found=" + found + " voteRounds=" + this._scanVoteRounds + " kept=" + this.CountScanVoteKept() + " lastTileNoise=" + this.spectrumAnalyzer.GetNoiseFloorInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " lastTileSpan=" + this.spectrumAnalyzer.GetSpectrumSpanInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " rejected=" + this._signalRejectedCount + " dc=" + this._signalRejectedDcCount + " rej=" + this._signalRejectedSample + " list=" + roundList);
 				}
 				// 每轮报一句进度，否则这段安静得让人以为程序卡了。
 				// 这时候还没复核完，不能报"稳定"——那等于把噪声当成了确认过的台；
