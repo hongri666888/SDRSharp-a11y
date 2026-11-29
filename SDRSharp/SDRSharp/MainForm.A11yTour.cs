@@ -540,7 +540,7 @@ namespace SDRSharp
 				this._tourLevels[this._tourIndex] = live;
 			}
 			this._tourListened++;
-			string stopText = this.BuildTourStopText(weak);
+			string stopText = this.BuildTourStopText(weak, stored);
 			// 报名要念三四秒。截止时间若从这一刻起算，「每个停 10 秒」实际只听了 7 秒
 			// （实测 stay 台间隔 10.49 秒，报名约 30 字、3.2 秒）。把这句的估时补上再起算。
 			this._tourDeadline = DateTime.Now.AddSeconds(TourStaySeconds).AddMilliseconds(MainForm.EstimateSpeechMs(stopText));
@@ -803,7 +803,7 @@ namespace SDRSharp
 		}
 
 		/// <summary>停下时说这一句：第几个、共几个、频率、判语与分贝。</summary>
-		private string BuildTourStopText(bool holdForOneMoreRound = false)
+		private string BuildTourStopText(bool holdForOneMoreRound = false, float previousLevel = float.NaN)
 		{
 			StringBuilder stringBuilder = new StringBuilder();
 			stringBuilder.Append("第 ").Append(this._tourIndex + 1).Append(" 个，共 ").Append(this._tourFrequencies.Length).Append(" 个，");
@@ -811,10 +811,15 @@ namespace SDRSharp
 			float level = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
 			if (!float.IsNaN(level))
 			{
-				string verdict = this.DescribeDeltaLevel(level);
-				if (verdict != null)
+				// 宽限那一轮不念判语：level 低于门槛时 DescribeDeltaLevel 必然返回「底噪」，
+				// 紧接着又说「留一轮再确认」，等于先定罪再求情。这一轮本来就没定论。
+				if (!holdForOneMoreRound)
 				{
-					stringBuilder.Append('，').Append(verdict);
+					string verdict = this.DescribeDeltaLevel(level);
+					if (verdict != null)
+					{
+						stringBuilder.Append('，').Append(verdict);
+					}
 				}
 				// 这个 level 就是「高出底噪多少」，直接说清楚，免得跟 F2 的绝对读数搞混。
 				if (level > 0f)
@@ -826,11 +831,16 @@ namespace SDRSharp
 					stringBuilder.Append('，').Append(MainForm.FormatDecibels(level));
 				}
 			}
-			// 宽限的那一轮要说清楚：否则只念出「高出底噪 6 分贝」，人以为这个台快没了，
-			// 手上正好又按了空格，就把一个刚才还有 25 分贝的台当成噪声放过去了。
+			// 宽限那一轮要说清两件事：现在多弱、刚才多强。只说「高出底噪 2 分贝」，
+			// 人会以为这个台本来就弱，手上正好又按了空格，就把一个刚才还有 25 分贝的台
+			// 当成噪声放过去了。说了「刚才 10 分贝」，衰落和噪声一听就分得开。
 			if (holdForOneMoreRound)
 			{
-				stringBuilder.Append("，比上一轮弱，留一轮再确认");
+				if (!float.IsNaN(previousLevel))
+				{
+					stringBuilder.Append("，刚才 ").Append(MainForm.FormatDecibels(previousLevel));
+				}
+				stringBuilder.Append("，留一轮再确认");
 			}
 			return stringBuilder.ToString();
 		}
