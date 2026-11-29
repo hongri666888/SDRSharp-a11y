@@ -7049,7 +7049,14 @@ namespace SDRSharp
 				{
 					text += "，" + verdict;
 				}
-				text += "，" + MainForm.FormatDecibels(level);
+				// 这里是绝对读数。不点明「读数」，人会拿它跟巡听念的「高出底噪 12 分贝」
+				// 直接比，两个数根本不是一个基准。方向键逛频谱是最常用的操作，最容易撞上。
+				text += "，读数 " + MainForm.FormatDecibels(level);
+				float cursorNoise = this.spectrumAnalyzer.GetNoiseFloorInDb();
+				if (!float.IsNaN(cursorNoise) && level - cursorNoise > 0f)
+				{
+					text += "，高出底噪 " + MainForm.FormatDecibels(level - cursorNoise);
+				}
 			}
 			if (delayMs > 0)
 			{

@@ -618,6 +618,13 @@ namespace SDRSharp
 				this.FinishScanRound();
 				return;
 			}
+			// 一片一秒出头，十三片就是十四秒没有半点声音，盲人分不清是在扫还是已经卡死。
+			// 每四片报一次，两次之间留四秒多，够这一句念完。片数不足四片的不报——
+			// 三秒钟的事，打断反而多余。
+			if ((this._scanTileIndex % 4) == 0)
+			{
+				this._accessibilityAnnouncer.Announce("扫到第 " + this._scanTileIndex + " 片，共 " + this._scanTileCount + " 片", false);
+			}
 			if (!this.MoveScanToCurrentTile())
 			{
 				this.StopBandScan(true, true);

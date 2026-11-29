@@ -89,6 +89,12 @@ namespace SDRSharp
 		private DateTime _tourConfirmAt;
 
 		/// <summary>
+		/// 这次复核为了等朗读让路而推后的次数。一拍 250 毫秒，封顶 80 拍（20 秒）。
+		/// 只做兜底：读屏卡死或用户正用别的东西时，不能把巡听无限期停在这里。
+		/// </summary>
+		private int _tourConfirmDefers;
+
+		/// <summary>
 		/// 本轮连续跳过几个。连续跳满一轮说明这个波段已经静默，收摊，
 		/// 不能继续空转——循环巡听会一直念"已消失"念到天亮。
 		/// </summary>
@@ -328,6 +334,7 @@ namespace SDRSharp
 			// 停下来的十秒只是对着一个空频率（实测 10:09 扫到的四个台，
 			// 十点三十五分在同一段一个都测不到了）。
 			this._tourConfirmPending = true;
+			this._tourConfirmDefers = 0;
 			this._tourConfirmAt = DateTime.Now.AddMilliseconds(confirmDelayMs);
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
@@ -414,6 +421,16 @@ namespace SDRSharp
 			{
 				if (DateTime.Now < this._tourConfirmAt)
 				{
+					return;
+				}
+				// 开场白还在念就再等一拍。它是五六十个字，实测只念了 435 毫秒就被
+				// 第一个台的播报打断，空格、左方向键、Escape 三个键的说明一次都没听全。
+				// 朗读状态 3 是在念、4 是空闲（ZdsrSpeech.GetState），比估时长可靠；
+				// 通道不可用时返回负一，这个判断自然不成立，退回原来的行为。
+				if (ZdsrSpeech.GetState() == 3 && this._tourConfirmDefers < 80)
+				{
+					this._tourConfirmDefers++;
+					this._tourConfirmAt = DateTime.Now.AddMilliseconds(250);
 					return;
 				}
 				this.ConfirmTourStop();

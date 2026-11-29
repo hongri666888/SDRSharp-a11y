@@ -178,7 +178,8 @@ namespace SDRSharp
 			{
 				return (turned ? "信号消失，底噪，" : "底噪，") + MainForm.FormatDecibels(level);
 			}
-			string text = (turned ? "出现" : string.Empty) + verdict + "，" + MainForm.FormatDecibels(level);
+			// 与信号列表、巡听、F2 同一个说法：先说「读数」，后面才是「高出底噪」。
+			string text = (turned ? "出现" : string.Empty) + verdict + "，读数 " + MainForm.FormatDecibels(level);
 			if (this.spectrumAnalyzer == null)
 			{
 				return text;
@@ -191,7 +192,7 @@ namespace SDRSharp
 			int over = (int)Math.Round((double)(level - noise));
 			if (over > 0)
 			{
-				text += "，比底噪高 " + over + " 分贝";
+				text += "，高出底噪 " + over + " 分贝";
 			}
 			return text;
 		}
