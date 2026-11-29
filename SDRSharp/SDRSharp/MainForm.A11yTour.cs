@@ -505,10 +505,18 @@ namespace SDRSharp
 			long frequency = this._tourFrequencies[this._tourIndex];
 			float stored = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
 			float live = this.MeasureTourLiveDelta(frequency);
-			bool gone = !float.IsNaN(live) && live < MainForm.WeakSignalDb;
+			// 两轮确认：连续两轮低于门槛才判死，第一次弱先留着听一轮。
+			// 起因是 2026-11-29 夜间实测：9.83048 与 9.4004 兆赫第一轮都是 25 分贝，
+			// 第二轮塌到 6 分贝就被删出列表，人工复听确认台还在——短波的深衰落本来就这样，
+			// 一次读数就把台删了，等于用衰落判噪声。
+			// 不需要额外记次数：stored 是上一轮的复核值（下面每轮都用 live 覆盖它），
+			// 第一次判宽限时 live 那个低值就写进了 stored，第二轮 stored 自己也低，两轮齐了才删。
+			bool weak = !float.IsNaN(live) && live < MainForm.WeakSignalDb;
+			bool lastRoundWeak = !float.IsNaN(stored) && stored < MainForm.WeakSignalDb;
+			bool gone = weak && lastRoundWeak;
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("TOUR confirm index=" + (this._tourIndex + 1) + "/" + this._tourFrequencies.Length + " round=" + this._tourRound + " freq=" + frequency + " stored=" + MainForm.FormatDbForDiag(stored) + " live=" + MainForm.FormatDbForDiag(live) + " verdict=" + (gone ? "skip" : "stay"));
+				this._accessibilityAnnouncer.Diag("TOUR confirm index=" + (this._tourIndex + 1) + "/" + this._tourFrequencies.Length + " round=" + this._tourRound + " freq=" + frequency + " stored=" + MainForm.FormatDbForDiag(stored) + " live=" + MainForm.FormatDbForDiag(live) + " verdict=" + (gone ? "skip" : (weak ? "hold" : "stay")));
 			}
 			if (gone)
 			{
@@ -532,7 +540,7 @@ namespace SDRSharp
 				this._tourLevels[this._tourIndex] = live;
 			}
 			this._tourListened++;
-			string stopText = this.BuildTourStopText();
+			string stopText = this.BuildTourStopText(weak);
 			// 报名要念三四秒。截止时间若从这一刻起算，「每个停 10 秒」实际只听了 7 秒
 			// （实测 stay 台间隔 10.49 秒，报名约 30 字、3.2 秒）。把这句的估时补上再起算。
 			this._tourDeadline = DateTime.Now.AddSeconds(TourStaySeconds).AddMilliseconds(MainForm.EstimateSpeechMs(stopText));
@@ -795,7 +803,7 @@ namespace SDRSharp
 		}
 
 		/// <summary>停下时说这一句：第几个、共几个、频率、判语与分贝。</summary>
-		private string BuildTourStopText()
+		private string BuildTourStopText(bool holdForOneMoreRound = false)
 		{
 			StringBuilder stringBuilder = new StringBuilder();
 			stringBuilder.Append("第 ").Append(this._tourIndex + 1).Append(" 个，共 ").Append(this._tourFrequencies.Length).Append(" 个，");
@@ -817,6 +825,12 @@ namespace SDRSharp
 				{
 					stringBuilder.Append('，').Append(MainForm.FormatDecibels(level));
 				}
+			}
+			// 宽限的那一轮要说清楚：否则只念出「高出底噪 6 分贝」，人以为这个台快没了，
+			// 手上正好又按了空格，就把一个刚才还有 25 分贝的台当成噪声放过去了。
+			if (holdForOneMoreRound)
+			{
+				stringBuilder.Append("，比上一轮弱，留一轮再确认");
 			}
 			return stringBuilder.ToString();
 		}
