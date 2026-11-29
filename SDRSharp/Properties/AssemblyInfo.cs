@@ -15,4 +15,4 @@ using System.Security.Permissions;
 [assembly: AssemblyCopyright("Copyright © Youssef TOUIL 2012")]
 [assembly: AssemblyFileVersion("1.8.11")]
 [assembly: SecurityPermission(SecurityAction.RequestMinimum, SkipVerification = true)]
-[assembly: AssemblyVersion("1.8.13")]
+[assembly: AssemblyVersion("1.8.14")]

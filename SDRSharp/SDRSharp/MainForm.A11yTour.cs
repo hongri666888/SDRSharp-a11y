@@ -42,6 +42,14 @@ namespace SDRSharp
 		/// </summary>
 		private const int TourConfirmMs = 350;
 
+		/// <summary>
+		/// 跳过提示念完要占的时间。「已消失，跳过」六个字，再快也得一秒上下，
+		/// 而下一台的复核默认只等 TourConfirmMs —— 三百多毫秒后就被「第 3 个」打断，
+		/// 实测 10:51:31 那次两条相隔 437 毫秒，用户只听到后半句。
+		/// 跳过时把下一台的复核推后这么多，念完再走。
+		/// </summary>
+		private const int TourSkipAnnounceMs = 1100;
+
 		/// <summary>整个巡听会话（含扫描阶段）是否在进行。F9 再按一次以它为准。</summary>
 		private bool _tourActive;
 
@@ -274,7 +282,7 @@ namespace SDRSharp
 		}
 
 		/// <summary>停在当前这一个台，重新起 TourStaySeconds 秒计时。action 只用于日志（stay / next / prev）。</summary>
-		private void BeginTourStop(string action)
+		private void BeginTourStop(string action, int confirmDelayMs = TourConfirmMs)
 		{
 			if (!this._tourListening || this._tourIndex < 0 || this._tourIndex >= this._tourFrequencies.Length)
 			{
@@ -320,7 +328,7 @@ namespace SDRSharp
 			// 停下来的十秒只是对着一个空频率（实测 10:09 扫到的四个台，
 			// 十点三十五分在同一段一个都测不到了）。
 			this._tourConfirmPending = true;
-			this._tourConfirmAt = DateTime.Now.AddMilliseconds(TourConfirmMs);
+			this._tourConfirmAt = DateTime.Now.AddMilliseconds(confirmDelayMs);
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				float level = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
@@ -332,10 +340,20 @@ namespace SDRSharp
 		private void AdvanceTour(string action)
 		{
 			int next = this._tourIndex + 1;
+			bool silent = (action == "silent");
 			if (next < this._tourFrequencies.Length)
 			{
 				this._tourIndex = next;
-				this.BeginTourStop(action);
+				if (silent)
+				{
+					this._accessibilityAnnouncer.Announce("已消失，跳过", false);
+					// 念完这句再复核下一台，不然三百多毫秒就被「第几个」盖过去。
+					this.BeginTourStop(action, TourConfirmMs + TourSkipAnnounceMs);
+				}
+				else
+				{
+					this.BeginTourStop(action);
+				}
 				return;
 			}
 			if (this._tourLoop)
@@ -343,8 +361,15 @@ namespace SDRSharp
 				this._tourRound++;
 				this._tourIndex = 0;
 				// 循环时安静得让人以为程序卡了，换轮要报一句，和扫描每轮报进度同一个道理。
-				this._accessibilityAnnouncer.Announce("第 " + this._tourRound + " 轮，共 " + this._tourFrequencies.Length + " 个", false);
-				this.BeginTourStop(action);
+				string roundBanner = "第 " + this._tourRound + " 轮，共 " + this._tourFrequencies.Length + " 个";
+				if (silent)
+				{
+					// 这一轮最后一个台也没了：两句是同一个瞬间的事，分开播后一条必然打断前一条
+					// （实测 10:52:35 两条同一个毫秒发出），合成一句才听得全。
+					roundBanner = "已消失，跳过。" + roundBanner;
+				}
+				this._accessibilityAnnouncer.Announce(roundBanner, false);
+				this.BeginTourStop(action, silent ? (TourConfirmMs + TourSkipAnnounceMs) : TourConfirmMs);
 				return;
 			}
 			this.StopListenTour(true, true, "done");
@@ -430,7 +455,8 @@ namespace SDRSharp
 					this.StopListenTour(false, true, "silent");
 					return;
 				}
-				this._accessibilityAnnouncer.Announce("已消失，跳过", false);
+				// 播报交给 AdvanceTour：它才知道这一跳之后是换台还是换轮，
+				// 换轮那句要和「已消失」合成一条，否则后一条会把前一条打断。
 				this.AdvanceTour("silent");
 				return;
 			}
