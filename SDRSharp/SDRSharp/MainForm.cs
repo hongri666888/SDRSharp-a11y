@@ -7505,7 +7505,15 @@ namespace SDRSharp
 			{
 				return "读数无效";
 			}
-			return verdict + "，" + MainForm.FormatDecibels(level);
+			// 分贝要说清是哪一个：这里是绝对读数，不是「高出底噪多少」。
+			// 巡听念的「信号，15 分贝」是后者，两个数直接对比会得出完全错误的结论。
+			string text = verdict + "，读数 " + MainForm.FormatDecibels(level);
+			float noiseFloor = this.spectrumAnalyzer.GetNoiseFloorInDb();
+			if (!float.IsNaN(noiseFloor) && level - noiseFloor > 0f)
+			{
+				text += "，高出底噪 " + MainForm.FormatDecibels(level - noiseFloor);
+			}
+			return text;
 		}
 
 		private double GetInputSampleRateForStatus()

@@ -714,7 +714,15 @@ namespace SDRSharp
 				{
 					stringBuilder.Append('，').Append(verdict);
 				}
-				stringBuilder.Append('，').Append(MainForm.FormatDecibels(level));
+				// 这个 level 就是「高出底噪多少」，直接说清楚，免得跟 F2 的绝对读数搞混。
+				if (level > 0f)
+				{
+					stringBuilder.Append('，').Append("高出底噪 ").Append(MainForm.FormatDecibels(level));
+				}
+				else
+				{
+					stringBuilder.Append('，').Append(MainForm.FormatDecibels(level));
+				}
 			}
 			return stringBuilder.ToString();
 		}

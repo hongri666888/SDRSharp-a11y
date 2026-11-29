@@ -383,7 +383,21 @@ namespace SDRSharp
 				{
 					stringBuilder.Append('，').Append(verdict);
 				}
-				stringBuilder.Append('，').Append(MainForm.FormatDecibels(level));
+				// 这个列表混着两种来源，分贝的含义也不同：
+				// 扫描来源存的就是「高出底噪多少」，实时快照来源存的是绝对读数。
+				// 不标出来，同一句话在两份列表里指两件事。
+				if (this._signalListSource == MainForm.SignalListSource.Scan)
+				{
+					stringBuilder.Append('，').Append("高出底噪 ").Append(MainForm.FormatDecibels(level));
+				}
+				else
+				{
+					stringBuilder.Append('，').Append("读数 ").Append(MainForm.FormatDecibels(level));
+					if (!float.IsNaN(this._signalListNoiseDb) && level - this._signalListNoiseDb > 0f)
+					{
+						stringBuilder.Append('，').Append("高出底噪 ").Append(MainForm.FormatDecibels(level - this._signalListNoiseDb));
+					}
+				}
 			}
 			return stringBuilder.ToString();
 		}
