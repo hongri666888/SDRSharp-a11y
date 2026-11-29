@@ -136,7 +136,16 @@ namespace SDRSharp
 			{
 				stringBuilder.Append("，最强的是 ").Append(this.DescribeSignalListEntry(0));
 			}
-			stringBuilder.Append(this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，R 刷新，L 切换按频率还是按强度排序，Ctrl 加 Shift 加 E 保存成文件，F1 听快捷键，Escape 退出"));
+			// 空列表不消耗那条一次性提示：提示要留给真扫到东西的那一次，
+			// 否则先按 F8 看到"共 0 个"，就把 L 和 Ctrl+Shift+E 的说明听废了。
+			if (this._signalListFrequencies.Length > 0)
+			{
+				stringBuilder.Append(this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，R 刷新，L 切换按频率还是按强度排序，Ctrl 加 Shift 加 E 保存成文件，F1 听快捷键，Escape 退出"));
+			}
+			else
+			{
+				stringBuilder.Append("。上下键浏览，Escape 退出");
+			}
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 		}
 

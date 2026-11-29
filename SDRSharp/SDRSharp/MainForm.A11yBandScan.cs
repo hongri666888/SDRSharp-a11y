@@ -104,6 +104,12 @@ namespace SDRSharp
 
 		/// <summary>全扫是否在进行。停止、失败、用户插手三条路径都看它决定还原哪几样。</summary>
 		private bool _sweepActive;
+		/// <summary>
+		/// 全扫开场白。不立刻播，留给第一段启动时拼成一句——分开播的话第一段会在
+		/// 几十毫秒内把它盖掉（1.8.17 实测 24 毫秒），那 4 分多钟的时长和 Escape
+		/// 提示，用户一次都听不到。
+		/// </summary>
+		private string _sweepIntroText;
 
 		/// <summary>本次要扫的波段序号，按频率升序。整段落在设备范围外的段不入队。</summary>
 		private int[] _sweepBands = new int[0];
@@ -406,13 +412,19 @@ namespace SDRSharp
 			}
 			stringBuilder.Append("，").Append(MainForm.DescribeScanDuration(estimatedSeconds));
 			stringBuilder.Append(this.OnceHint("band-sweep", "。Escape 停止，F1 听快捷键"));
-			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+			this._sweepIntroText = stringBuilder.ToString();
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SCANALL start bands=" + this._sweepBands.Length + " skipped=" + skipped + " tileWidth=" + tileWidth + " est=" + estimatedSeconds + " originBand=" + this._sweepOriginBandIndex + " originFreq=" + this._scanOriginFrequency + " originCenter=" + this._scanOriginCenter + " mode=" + this._sweepOriginDetector.ToString() + " volume=" + this._sweepOriginVolume + " watch=" + this._sweepWatchModeBefore + " meter=" + (this._sweepMeterBefore ? "1" : "0"));
 			}
 			if (!this.BeginSweepBand())
 			{
+				// 一段都没开起来：开场白还压在字段里，再不播就彻底没人知道了。
+				if (this._sweepIntroText != null)
+				{
+					this._accessibilityAnnouncer.Announce(this._sweepIntroText, false);
+					this._sweepIntroText = null;
+				}
 				this.StopBandScan(true, true);
 			}
 		}
@@ -520,7 +532,16 @@ namespace SDRSharp
 					this._accessibilityAnnouncer.Diag("SCANALL band idx=" + bandIndex + " mode=" + this._vfo.DetectorType.ToString() + " tiles=" + this._scanTileCount + " min=" + this._scanBandMin + " max=" + this._scanBandMax + " accumulated=" + this._scanFoundFrequencies.Count);
 				}
 				// 每段报一句。八十多秒里一直不吭声，没法判断是慢还是卡死。
-				this._accessibilityAnnouncer.Announce("第 " + (this._sweepPosition + 1) + " 段，" + preset.Name, false);
+				string bandText = "第 " + (this._sweepPosition + 1) + " 段，" + preset.Name;
+				if (this._sweepIntroText != null)
+				{
+					this._accessibilityAnnouncer.Announce(this._sweepIntroText + "。" + bandText, false);
+					this._sweepIntroText = null;
+				}
+				else
+				{
+					this._accessibilityAnnouncer.Announce(bandText, false);
+				}
 				return true;
 			}
 			return false;
@@ -1144,7 +1165,10 @@ namespace SDRSharp
 			{
 				stringBuilder.Append("。").Append(saturation);
 			}
-			stringBuilder.Append("。上下键浏览，空格调到此处，Escape 退出");
+			// 扫完就落在列表里，此刻最该知道全部键：L 按强度看最强的、Ctrl+Shift+E 存成文件，
+			// 这两个简版里一句没提。与主动打开列表共用同一条一次性提示，谁先到谁播。
+			string hint = this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，R 刷新，L 切换按频率还是按强度排序，Ctrl 加 Shift 加 E 保存成文件，F1 听快捷键，Escape 退出");
+			stringBuilder.Append(hint ?? "。上下键浏览，空格调到此处，Escape 退出");
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 			this.ClearSweepState();
 		}
@@ -1213,6 +1237,7 @@ namespace SDRSharp
 			this._sweepOriginVolume = -1;
 			this._sweepWatchModeBefore = -1;
 			this._sweepMeterBefore = false;
+			this._sweepIntroText = null;
 		}
 
 		/// <summary>

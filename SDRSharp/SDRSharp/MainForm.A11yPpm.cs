@@ -153,6 +153,9 @@ namespace SDRSharp
 		{
 			value = MainForm.NormalizePpm(value);
 			int before = this._ppmCorrection;
+			// 两个 catch 都不能静默吞掉：写盘失败时用户重启会发现 PPM 回到旧值，
+			// 却没有半点解释。失败只在末尾补一句，正常路径一个字都不变。
+			bool persistFailed = false;
 			if (value != before)
 			{
 				this._ppmCorrection = value;
@@ -162,8 +165,10 @@ namespace SDRSharp
 					// 哪个波段哪个模式头一回用，就从这里起步，不用凭听感从零再找。
 					SDRSharp.Radio.Utils.SaveSetting(MainForm.PpmSettingKey, value);
 				}
-				catch
+				catch (Exception ex)
 				{
+					persistFailed = true;
+					this._accessibilityAnnouncer.Diag("PPM save global failed " + ex.GetType().Name + ": " + ex.Message);
 				}
 				try
 				{
@@ -171,11 +176,17 @@ namespace SDRSharp
 					// 没有活动波段时这个调用会自己返回，那就只有全局种子记下了这次调整。
 					this.SaveCurrentBandState();
 				}
-				catch
+				catch (Exception ex)
 				{
+					persistFailed = true;
+					this._accessibilityAnnouncer.Diag("PPM save band state failed " + ex.GetType().Name + ": " + ex.Message);
 				}
 			}
 			string text = this.BuildPpmText(value);
+			if (persistFailed)
+			{
+				text += "，这个设置没能存下来，重启会还原";
+			}
 			if (atWall)
 			{
 				text += (value >= MainForm.PpmLimit) ? "，已达最大" : "，已达最小";
