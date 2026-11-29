@@ -26,10 +26,12 @@ namespace SDRSharp
 		//       显示带宽的零点八五倍，强台常在边缘，所以停留必须自己把 VFO 挪到峰上。
 
 		/// <summary>
-		/// 每个信号停留多少秒。十五秒是在“听清一轮”和“别耗太久”之间取中：
-		/// 二十多个信号的波段，三十秒要十几分钟，十五秒砍到七分半。改只改这里，别处全是引用。
+		/// 每个信号停留多少秒。十秒：扫描改成八帧平均后一轮要三十秒上下，
+		/// 停留再按十五秒算，整趟就太长了。连续载波（广播、导航、通播）十秒足够听出是谁；
+		/// 话音类如果十秒只听到半句，按左方向键回到上一个就行，不会跳过。
+		/// 改只改这里，别处全是引用。
 		/// </summary>
-		private const int TourStaySeconds = 15;
+		private const int TourStaySeconds = 10;
 
 		/// <summary>巡听定时器间隔。只用来判超时和检测手动调频，一百毫秒足够，不必像扫描那样二十毫秒。</summary>
 		private const int TourTickMs = 100;
@@ -136,7 +138,7 @@ namespace SDRSharp
 				this._watchMode = 0;
 			}
 
-			this.ToggleBandScan(false);
+			this.ToggleBandScan();
 			if (!this._scanActive)
 			{
 				// 扫描没能起来（没有可扫的波段、频谱没准备好、设备不能调谐）。
@@ -201,8 +203,7 @@ namespace SDRSharp
 			}
 			this._scanActive = false;
 			this._scanSampling = false;
-			this._scanSampleFrequencies.Clear();
-			this._scanSampleLevels.Clear();
+			this.ResetTileFrames();
 		}
 
 		/// <summary>
@@ -555,7 +556,7 @@ namespace SDRSharp
 
 		/// <summary>
 		/// 开场。要说三件事：有几个、每个停多久、一共大概多久，然后给三个键。
-		/// 一共多久必须念：十五秒乘信号数，一个二十多个信号的波段也要七分多钟，
+		/// 一共多久必须念：每个停留秒数乘信号数，一个二十多个信号的波段也要四分钟上下，
 		/// 不说清，人听到一半以为程序卡住了。
 		/// </summary>
 		private string BuildTourStartText()
@@ -581,7 +582,7 @@ namespace SDRSharp
 			float level = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
 			if (!float.IsNaN(level))
 			{
-				string verdict = this.DescribeLevel(level);
+				string verdict = this.DescribeDeltaLevel(level);
 				if (verdict != null)
 				{
 					stringBuilder.Append('，').Append(verdict);
@@ -591,7 +592,7 @@ namespace SDRSharp
 			return stringBuilder.ToString();
 		}
 
-		/// <summary>时长说成人话：不到一分钟按秒，超过按"几分几秒"。不四舍五入到分钟，十五秒的零头也要说。</summary>
+		/// <summary>时长说成人话：不到一分钟按秒，超过按"几分几秒"。不四舍五入到分钟，十秒的零头也要说。</summary>
 		private static string DescribeTourElapsed(int seconds)
 		{
 			if (seconds < 0)

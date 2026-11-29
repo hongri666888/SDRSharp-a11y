@@ -9,12 +9,12 @@ namespace SDRSharp
 	public partial class MainForm
 	{
 		/// <summary>
-		/// 每片等待的定时器节拍数。频谱 20 毫秒一帧，12 拍约 240 毫秒。
-		/// 60 毫秒不够：调谐后底噪估计要滑动几帧才收敛，早了只认得出强台，
-		/// 单次扫描会漏掉一半弱台（实测中波首轮 5 个、次轮 12 个）。
-		/// 代价是调频十三片从 0.8 秒变成 3 秒出头，主动扫描可以接受。
+		/// 每片等待的定时器节拍数，三十二拍约 1.1 秒（实测一拍约 34 毫秒）。
+		/// 这片时间不是用来等增益收敛的，是用来采满八帧：帧间隔约 136 毫秒，
+		/// 比频谱刷新窗口长，八帧才不会平均到同一帧上去。
+		/// 十二片从 4.9 秒变成 13 秒，两轮约 30 秒；载波不断的段吃得消。
 		/// </summary>
-		private const int ScanTicksPerTile = 12;
+		private const int ScanTicksPerTile = 32;
 
 		/// <summary>
 		/// 扫描开始前的预热拍数，约 2 秒。换频段后自动增益要好几秒才收敛，
@@ -32,10 +32,12 @@ namespace SDRSharp
 		private const int ScanWarmupTicksShort = 25;
 
 		/// <summary>
-		/// 单片内连采的帧数，以及每几拍采一帧。三帧、每四拍一采，
-		/// 十二拍的等待里正好落在第八拍、第四拍和最后一拍。
+		/// 单片内连采的帧数，以及每几拍采一帧。八帧、每四拍一采，
+		/// 三十二拍的等待里正好落在第 32、28、…4、0 拍。
+		/// 帧数决定平均的压制力度：噪声起伏按 1/√N 收敛，八帧约降 2.8 倍。
+		/// 再加收益递减、时间却线性涨，八帧是这个取舍的拐点。
 		/// </summary>
-		private const int ScanSampleCount = 3;
+		private const int ScanSampleCount = 8;
 		private const int ScanSampleStride = 4;
 
 		/// <summary>片宽占显示带宽的比例。留 15% 重叠，避免滤波器滚降的边缘把信号吃掉。</summary>
@@ -44,11 +46,19 @@ namespace SDRSharp
 		/// <summary>扫描结果的容量上限。跨一个波段可能上百个峰，封顶让内存占用恒定。</summary>
 		private const int ScanResultLimit = 200;
 
-		/// <summary>循环扫描每轮之间的停顿（毫秒），刚好够念一句轮次播报。</summary>
+		/// <summary>
+		/// 巡听扫描阶段跑几轮。默认两轮：一轮找候选，一轮在原位置复核。
+		/// 设一就回到原来的行为（不复核），代价是假台会直接进试听这一关。
+		/// 上限定三轮：再多只是拖时间，噪声两轮就已经换过相位了。
+		/// </summary>
+		private static readonly int TourScanPasses = Math.Max(1, Math.Min(3, Utils.GetIntSetting("A11y.TourScanPasses", 2)));
+
+		/// <summary>扫描轮次之间的停顿（毫秒），刚好够念一句轮次播报。</summary>
 		private const int ScanLoopPauseMs = 2000;
 
 		private bool _scanActive;
-		private bool _scanLoop;
+		/// <summary>本次扫描阶段要跑几轮。巡听默认两轮，后一轮复核前一轮的候选。</summary>
+		private int _scanPassTotal = 1;
 		private System.Windows.Forms.Timer _scanTimer;
 		private int _scanBandIndex;
 		private long _scanBandMin;
@@ -65,10 +75,26 @@ namespace SDRSharp
 		private bool _scanOriginMuted;
 		/// <summary>预热与轮间停顿期间为假。那两段时间频谱还没稳定，采进去只会污染结果。</summary>
 		private bool _scanSampling;
-		private readonly List<long[]> _scanSampleFrequencies = new List<long[]>();
-		private readonly List<float[]> _scanSampleLevels = new List<float[]>();
+		// 片内多帧平均：逐点位累加字节，收片时再除以帧数。
+		// 原来存的是每帧的峰表、最后取最大值——那等于专门把噪声往上挑：
+		// 一屏约一千六百个点位，纯噪声的最高点天然高于中位数八到十分贝，
+		// 正好顶在门槛上。改成平均，噪声按 1/√N 收敛，载波原样留着。
+		/// <summary>片内逐点位累加的字节和。null 表示这片还没采过。</summary>
+		private int[] _scanTileByteSum;
+		private int _scanTileFrames;
 		private readonly List<long> _scanFoundFrequencies = new List<long>();
 		private readonly List<float> _scanFoundLevels = new List<float>();
+
+		// ---- 多轮扫描的交叉验证（投票）------------------------------------------
+		// 片内三帧只隔两百多毫秒，噪声起伏是秒级的，三帧落在同一个抖动相位里，
+		// 多数票形同虚设——实测航空段同一批噪声十几分钟里从两个波动到六个。
+		// 轮与轮之间隔十几秒，噪声读数已经换了相位，真台却还钉在同一个频率上，
+		// 这才是能把两者分开的物理依据。巡听默认跑两轮；全扫跨段不投票，仍按单轮收摊。
+		private readonly List<long> _scanVoteFrequencies = new List<long>();
+		private readonly List<float> _scanVoteLevels = new List<float>();
+		private readonly List<int> _scanVoteHits = new List<int>();
+		/// <summary>已经参与过投票的轮数。少于两轮时不投票，全放。</summary>
+		private int _scanVoteRounds;
 
 		// ---- 全频段扫描（M37）------------------------------------------------
 		// 与 F9 的关系：F9 扫一个波段；全扫按频率升序把波段表走一遍，每段都用该段自己的
@@ -116,7 +142,7 @@ namespace SDRSharp
 		/// 全程硬钳制在波段内，绝不跨波段——跨边界会让 ActivateBandForCurrentFrequency
 		/// 级联改写模式、带宽和参数快照归属，循环扫描每轮都引爆一次，既慢又脏。
 		/// </summary>
-		private void ToggleBandScan(bool loop)
+		private void ToggleBandScan()
 		{
 			if (this._scanActive)
 			{
@@ -173,7 +199,11 @@ namespace SDRSharp
 			{
 				this._scanTileCount = 1;
 			}
-			this._scanLoop = loop;
+			// 巡听的扫描阶段默认跑两轮：第一轮把候选都找出来，第二轮在原位置上复核。
+			// 片内三帧只隔两百多毫秒，噪声起伏是秒级的，三帧落在同一个相位里，
+			// 多数票形同虚设；轮间隔十几秒，噪声换了相位、真台还在原处，
+			// 这才是能把两者分开的物理依据。
+			this._scanPassTotal = (this._tourPending ? MainForm.TourScanPasses : 1);
 			this._scanRound = 1;
 			this._scanOriginFrequency = this.Frequency;
 			this._scanOriginCenter = this.spectrumAnalyzer.CenterFrequency;
@@ -181,6 +211,7 @@ namespace SDRSharp
 			this._scanLastAppliedFrequency = this.Frequency;
 			this._scanFoundFrequencies.Clear();
 			this._scanFoundLevels.Clear();
+			this.ClearScanVote();
 			this._scanActive = true;
 			// 扫描时中心频率一路跳，不静音就是一连串爆音。
 			this._vfo.Muted = true;
@@ -190,11 +221,19 @@ namespace SDRSharp
 			{
 				// 巡听的扫描阶段。这里只说"先扫一遍"，因为几个信号、每个停多久，
 				// 都要扫完才知道，那时由 BeginTourListening 一次说清。
-				stringBuilder.Append("开始巡听 ").Append(preset.Name).Append("，先扫一遍，请稍等");
+				stringBuilder.Append("开始巡听 ").Append(preset.Name);
+				if (this._scanPassTotal > 1)
+				{
+					stringBuilder.Append("，先扫 ").Append(this._scanPassTotal).Append(" 遍，请稍等");
+				}
+				else
+				{
+					stringBuilder.Append("，先扫一遍，请稍等");
+				}
 				this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 				if (this._accessibilityAnnouncer.DiagEnabled)
 				{
-					this._accessibilityAnnouncer.Diag("SCAN start band=" + this._scanBandIndex + " min=" + this._scanBandMin + " max=" + this._scanBandMax + " tileWidth=" + this._scanTileWidth + " tiles=" + this._scanTileCount + " loop=0 tour=1 originCenter=" + this._scanOriginCenter);
+					this._accessibilityAnnouncer.Diag("SCAN start band=" + this._scanBandIndex + " min=" + this._scanBandMin + " max=" + this._scanBandMax + " tileWidth=" + this._scanTileWidth + " tiles=" + this._scanTileCount + " pass=" + this._scanPassTotal + " tour=1 originCenter=" + this._scanOriginCenter);
 				}
 				this.BeginScanRound();
 				return;
@@ -204,15 +243,15 @@ namespace SDRSharp
 			// 500 千赫、把 136.975 兆赫念成 137 兆赫。扫描范围照那样念，用户会以为扫的是别的范围。
 			stringBuilder.Append(MainForm.FormatFrequencyForBand(this._scanBandMin)).Append(" 到 ").Append(MainForm.FormatFrequencyForBand(this._scanBandMax));
 			stringBuilder.Append("，共 ").Append(this._scanTileCount).Append(" 片");
-			if (loop)
+			if (this._scanPassTotal > 1)
 			{
-				stringBuilder.Append("，循环扫描");
+				stringBuilder.Append("，复核 ").Append(this._scanPassTotal).Append(" 轮");
 			}
 			stringBuilder.Append(this.OnceHint("band-scan", "。Escape 停止，F1 听快捷键"));
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SCAN start band=" + this._scanBandIndex + " min=" + this._scanBandMin + " max=" + this._scanBandMax + " tileWidth=" + this._scanTileWidth + " tiles=" + this._scanTileCount + " loop=" + (loop ? "1" : "0") + " originCenter=" + this._scanOriginCenter);
+				this._accessibilityAnnouncer.Diag("SCAN start band=" + this._scanBandIndex + " min=" + this._scanBandMin + " max=" + this._scanBandMax + " tileWidth=" + this._scanTileWidth + " tiles=" + this._scanTileCount + " pass=" + this._scanPassTotal + " originCenter=" + this._scanOriginCenter);
 			}
 			this.BeginScanRound();
 		}
@@ -283,7 +322,7 @@ namespace SDRSharp
 					tiles = 1;
 				}
 				int warmup = (tiles <= 3) ? MainForm.ScanWarmupTicks : MainForm.ScanWarmupTicksShort;
-				estimatedSeconds += (tiles * MainForm.ScanTicksPerTile + warmup) * 20 / 1000;
+				estimatedSeconds += (tiles * MainForm.ScanTicksPerTile + warmup) * 34 / 1000;
 			}
 			if (queue.Count == 0)
 			{
@@ -343,7 +382,10 @@ namespace SDRSharp
 			}
 			this._scanBandIndex = this._sweepBands[0];
 			this._scanTileWidth = tileWidth;
-			this._scanLoop = false;
+			this._scanPassTotal = 1;
+			// 全扫是跨段累积，频率根本不可比，投票在这里没有意义；
+			// 不清的话，上一轮巡听留下的轮次数会把跨段结果当成"重复度不足"全滤掉。
+			this.ClearScanVote();
 			this._scanRound = 1;
 			this._scanOriginFrequency = this.Frequency;
 			this._scanOriginCenter = this.spectrumAnalyzer.CenterFrequency;
@@ -378,6 +420,11 @@ namespace SDRSharp
 		private void BeginScanRound()
 		{
 			this._scanTileIndex = 0;
+			// 拒绝计数按轮计：本轮的 reject/dc 要能单独看，不能把上一轮甚至上一次
+			// 手动刷信号列表的数字带进来。
+			this._signalRejectedCount = 0;
+			this._signalRejectedDcCount = 0;
+			this._signalRejectedSample = string.Empty;
 			if (!this.MoveScanToCurrentTile())
 			{
 				this.StopBandScan(false, true);
@@ -558,7 +605,7 @@ namespace SDRSharp
 				}
 				else if (this._scanWaitTicks == 0)
 				{
-					// 预热或轮间停顿到此结束：从这一拍开始按片计时，连采三帧。
+					// 预热或轮间停顿到此结束：从这一拍开始按片计时，连采八帧。
 					this._scanSampling = true;
 					this._scanWaitTicks = MainForm.ScanTicksPerTile;
 				}
@@ -580,65 +627,234 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 采当前片：先对本片的三帧做多数票，再把存活的峰并入结果。
-		/// 单帧判定的毛病是边缘弱台的读数只要漂零点几分贝就在阈值上下翻面，
-		/// 同一段频谱抽样次数越多凑出来的台越多（实测中波单次 9 个、六轮 15 个），
-		/// 而这两个数说的是同一件事。三帧里两帧都命中的才算，把这层随机性压掉。
+		/// 把本轮结果并进投票表，然后清空本轮数组。
+		/// 合并宽度与结果列表同口径：同一个台在相邻两轮的落点会差几个点位，
+		/// 用更窄的宽度会把它投成两条、各记一票，等于没过滤。
+		/// 容量封顶按结果上限的三倍：循环扫描挂一整夜，噪声每轮都在新位置上冒，
+		/// 不封顶表会线性长到上万条，内层查表变成每轮几百万次比较。
+		/// 先到先得对真台有利——真台在前几轮就占了位，噪声是后来才挤进来的。
+		/// </summary>
+		private void AccumulateScanVote()
+		{
+			long mergeWidth = this.ResolveSignalMergeWidth();
+			for (int i = 0; i < this._scanFoundFrequencies.Count; i++)
+			{
+				long frequency = this._scanFoundFrequencies[i];
+				float level = this._scanFoundLevels[i];
+				int hit = -1;
+				for (int j = 0; j < this._scanVoteFrequencies.Count; j++)
+				{
+					long gap = this._scanVoteFrequencies[j] - frequency;
+					if (gap < 0L)
+					{
+						gap = -gap;
+					}
+					if (gap <= mergeWidth)
+					{
+						hit = j;
+						break;
+					}
+				}
+				if (hit >= 0)
+				{
+					this._scanVoteHits[hit] = this._scanVoteHits[hit] + 1;
+					if (!float.IsNaN(level) && (float.IsNaN(this._scanVoteLevels[hit]) || level > this._scanVoteLevels[hit]))
+					{
+						this._scanVoteFrequencies[hit] = frequency;
+						this._scanVoteLevels[hit] = level;
+					}
+				}
+				else if (this._scanVoteFrequencies.Count < MainForm.ScanResultLimit * 3)
+				{
+					this._scanVoteFrequencies.Add(frequency);
+					this._scanVoteLevels.Add(level);
+					this._scanVoteHits.Add(1);
+				}
+			}
+			this._scanVoteRounds++;
+			this._scanFoundFrequencies.Clear();
+			this._scanFoundLevels.Clear();
+		}
+
+		/// <summary>
+		/// 一条投票项是否算通过。判据分两级：
+		/// 电平已经到强信号门槛的，一轮就认——噪声要抖到二十五分贝以上几乎不可能；
+		/// 擦着门槛的弱台要求两轮都在，因为这种台本身就容易被噪声压住漏检一轮，
+		/// 一律要求两轮会把它连人带噪声一起删掉。只跑过一轮时全放（没得投）。
+		/// </summary>
+		private bool IsScanVoteAccepted(int index)
+		{
+			if (index < 0 || index >= this._scanVoteHits.Count)
+			{
+				return false;
+			}
+			int required = 1;
+			if (this._scanVoteRounds >= 2)
+			{
+				float level = (index < this._scanVoteLevels.Count) ? this._scanVoteLevels[index] : float.NaN;
+				bool strong = !float.IsNaN(level) && (level >= MainForm.StrongSignalDb);
+				required = strong ? 1 : 2;
+			}
+			return this._scanVoteHits[index] >= required;
+		}
+
+		/// <summary>
+		/// 收票：按 IsScanVoteAccepted 的判据把频率写回 _scanFound*。
+		/// </summary>
+		private void ApplyScanVoteToResults()
+		{
+			this._scanFoundFrequencies.Clear();
+			this._scanFoundLevels.Clear();
+			System.Text.StringBuilder voteText = new System.Text.StringBuilder();
+			for (int i = 0; i < this._scanVoteFrequencies.Count; i++)
+			{
+				bool accepted = this.IsScanVoteAccepted(i);
+				if (accepted)
+				{
+					this._scanFoundFrequencies.Add(this._scanVoteFrequencies[i]);
+					this._scanFoundLevels.Add(this._scanVoteLevels[i]);
+				}
+				// 每条都留痕：只有看到频率、电平、命中轮数三样凑在一起，
+				// 才能判断该删的被删了没有、不该删的有没有被误杀。
+				if (voteText.Length > 0)
+				{
+					voteText.Append(' ');
+				}
+				voteText.Append(this._scanVoteFrequencies[i]).Append(':').Append(this._scanVoteLevels[i].ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Append("/h").Append(this._scanVoteHits[i]).Append(accepted ? "/keep" : "/drop");
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SCAN vote rounds=" + this._scanVoteRounds + " candidates=" + this._scanVoteFrequencies.Count + " kept=" + this._scanFoundFrequencies.Count + " detail=" + voteText.ToString());
+			}
+		}
+
+		/// <summary>按同一条判据数出通过了几条，供进度播报与诊断用。</summary>
+		private int CountScanVoteKept()
+		{
+			int count = 0;
+			for (int i = 0; i < this._scanVoteFrequencies.Count; i++)
+			{
+				if (this.IsScanVoteAccepted(i))
+				{
+					count++;
+				}
+			}
+			return count;
+		}
+
+		/// <summary>投票表与轮次归零。开扫与被打断都要清，否则上一次的票会带进下一次。</summary>
+		private void ClearScanVote()
+		{
+			this._scanVoteFrequencies.Clear();
+			this._scanVoteLevels.Clear();
+			this._scanVoteHits.Clear();
+			this._scanVoteRounds = 0;
+		}
+
+		/// <summary>
+		/// 收当前片：把片内积累的多帧字节和平均成一条包络，再在这一条上找峰。
+		/// 噪声是随机的，平均会把它压下去；载波是恒定的，平均原样留着。
+		/// 八帧平均后噪声起伏约降 2.8 倍，一屏的最高点从高于中位数八到十分贝
+		/// 落到三分贝上下，真载波的七分贝这才分得出来。
+		/// 原来是存每帧峰表再取最大，恰好反着来：专门把噪声最高那一下当信号。
 		/// </summary>
 		private void CollectCurrentTile()
 		{
-			int sampleCount = this._scanSampleFrequencies.Count;
-			int need = (sampleCount >= MainForm.ScanSampleCount) ? 2 : 1;
-			long mergeWidth = this.ResolveSignalMergeWidth();
-			List<long> candidateFrequencies = new List<long>();
-			List<float> candidateLevels = new List<float>();
-			List<int> candidateHits = new List<int>();
-			for (int s = 0; s < sampleCount; s++)
+			int frames = this._scanTileFrames;
+			int[] sum = this._scanTileByteSum;
+			int bins = (sum != null) ? sum.Length : 0;
+			double perUnit = (double)this.spectrumAnalyzer.DisplayRange / 255.0;
+			float displayOffset = (float)this.spectrumAnalyzer.DisplayOffset;
+			int median = 0;
+			int gate = 0;
+			int peaks = 0;
+			int added = 0;
+			if (frames > 0 && bins >= 5 && perUnit > 0.0)
 			{
-				long[] sampleFrequencies = this._scanSampleFrequencies[s];
-				float[] sampleLevels = this._scanSampleLevels[s];
-				for (int i = 0; i < sampleFrequencies.Length; i++)
+				int[] averaged = new int[bins];
+				for (int i = 0; i < bins; i++)
 				{
-					long frequency = sampleFrequencies[i];
-					float level = (i < sampleLevels.Length) ? sampleLevels[i] : float.NaN;
-					int hit = -1;
-					for (int j = 0; j < candidateFrequencies.Count; j++)
+					averaged[i] = sum[i] / frames;
+				}
+				// 中位数而不是最小值：陷波和边缘滚降会把最低点压得很低，
+				// 拿它当基准，整屏的判据就跟着陷波走。
+				int[] sorted = (int[])averaged.Clone();
+				Array.Sort(sorted);
+				median = sorted[bins / 2];
+				// 门槛折成字节数，与控件里 GetSignalsAboveNoise 的做法同口径。
+				int thresholdUnits = (int)Math.Ceiling((double)MainForm.WeakSignalDb / perUnit);
+				if (thresholdUnits < 1)
+				{
+					thresholdUnits = 1;
+				}
+				gate = median + thresholdUnits;
+				if (gate > 255)
+				{
+					gate = 255;
+				}
+				long mergeWidth = this.ResolveSignalMergeWidth();
+				long centerFrequency = this.spectrumAnalyzer.CenterFrequency;
+				double binWidth = (double)this.spectrumAnalyzer.DisplayedBandwidth / (double)bins;
+				for (int i = 1; i < bins - 1; i++)
+				{
+					int current = averaged[i];
+					if (current < gate)
 					{
-						long gap = candidateFrequencies[j] - frequency;
-						if (gap < 0L)
-						{
-							gap = -gap;
-						}
-						if (gap <= mergeWidth)
-						{
-							hit = j;
-							break;
-						}
-					}
-					if (hit >= 0)
-					{
-						candidateHits[hit] = candidateHits[hit] + 1;
-						if (!float.IsNaN(level) && (float.IsNaN(candidateLevels[hit]) || level > candidateLevels[hit]))
-						{
-							candidateFrequencies[hit] = frequency;
-							candidateLevels[hit] = level;
-						}
 						continue;
 					}
-					candidateFrequencies.Add(frequency);
-					candidateLevels.Add(level);
-					candidateHits.Add(1);
+					if (averaged[i - 1] > current || averaged[i + 1] > current)
+					{
+						continue;
+					}
+					// peaks 记的是过门槛的局部极大值，added 记的是滤完之后真进了结果的；
+					// 两个数差得远说明门槛没问题、是后置过滤吃掉了，排查时一眼能分开。
+					peaks++;
+					long frequency = this.spectrumAnalyzer.GetFrequencyAtBin(i);
+					if (frequency <= 0L)
+					{
+						continue;
+					}
+					// 片的边缘会伸到波段外，这里按波段硬钳，理由与信号列表一致。
+					if (frequency < this._scanBandMin || frequency > this._scanBandMax)
+					{
+						this._signalRejectedCount++;
+						continue;
+					}
+					if (MainForm.DcSpikeBins > 0 && binWidth > 0.0)
+					{
+						double offCenter = Math.Abs((double)(frequency - centerFrequency));
+						if (offCenter < binWidth * (double)MainForm.DcSpikeBins)
+						{
+							this._signalRejectedDcCount++;
+							continue;
+						}
+					}
+					// 孤立尖峰判据在平均包络上停用，理由必须留在这里：
+					// 它是为单帧数据设计的——单帧噪声的邻居本身就高，一个真载波只比邻居
+					// 高四五分贝，判据抓不到它。八帧平均把邻居压回中位数以后，真载波
+					// 反而变成「比邻居高十二分贝的单点位尖峰」，正好被这条判据全部误杀。
+					// 平均本身已经把随机尖峰压掉 2.8 倍，这道闸留给信号列表那条实时路径。
+					// 电平就是「高于底噪多少」：与门槛比的是同一个量，不再跨帧相减。
+					float level = (float)((double)(current - median) * perUnit);
+					this.AddScanResult(frequency, level, mergeWidth);
+					added++;
 				}
 			}
-			for (int i = 0; i < candidateFrequencies.Count; i++)
+			this.ResetTileFrames();
+			// 每片留一行：中位数与门槛都换算成分贝，能直接看出这一屏的底子。
+			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				if (candidateHits[i] >= need)
-				{
-					this.AddScanResult(candidateFrequencies[i], candidateLevels[i], mergeWidth);
-				}
+				float medianDb = displayOffset + (float)((double)median * perUnit);
+				float gateDb = displayOffset + (float)((double)gate * perUnit);
+				this._accessibilityAnnouncer.Diag("SCAN tile idx=" + (this._scanTileIndex + 1) + "/" + this._scanTileCount + " center=" + this.spectrumAnalyzer.CenterFrequency + " frames=" + frames + " median=" + medianDb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " gate=" + gateDb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " bins=" + bins + " peaks=" + peaks + " added=" + added);
 			}
-			this._scanSampleFrequencies.Clear();
-			this._scanSampleLevels.Clear();
+		}
+
+		/// <summary>本片的累加器归零。换片、换段、收摊都要清，否则上一片的和会带进下一片。</summary>
+		private void ResetTileFrames()
+		{
+			this._scanTileByteSum = null;
+			this._scanTileFrames = 0;
 		}
 
 		/// <summary>
@@ -685,21 +901,37 @@ namespace SDRSharp
 			this._scanFoundLevels.Add(level);
 		}
 
-		/// <summary>采一帧候选，存进本片的样本表。满三帧就不再采，避免堆上越攒越多。</summary>
+		/// <summary>
+		/// 采一帧进累加器：逐点位把字节加进去，不是抽峰。
+		/// 必须先得到整条平均包络再找峰，噪声才压得下去；
+		/// 只抽峰再取最大值，等于把噪声最高那一下专门挑出来当信号。
+		/// </summary>
 		private void CaptureScanSample()
 		{
-			if (this._scanSampleFrequencies.Count >= MainForm.ScanSampleCount)
+			if (this._scanTileFrames >= MainForm.ScanSampleCount)
 			{
 				return;
 			}
-			long[] frequencies;
-			float[] levels;
-			if (!this.CollectSignalsAboveNoise(out frequencies, out levels))
+			int bins = this.spectrumAnalyzer.SpectrumBinCount;
+			if (bins <= 0)
 			{
 				return;
 			}
-			this._scanSampleFrequencies.Add(frequencies);
-			this._scanSampleLevels.Add(levels);
+			// 控件宽度变了点位就变了，长度不一致必须重来，否则会把两套点位加在一起。
+			if (this._scanTileByteSum == null || this._scanTileByteSum.Length != bins)
+			{
+				this._scanTileByteSum = new int[bins];
+				this._scanTileFrames = 0;
+			}
+			for (int i = 0; i < bins; i++)
+			{
+				int level = this.spectrumAnalyzer.GetSpectrumLevel(i);
+				if (level >= 0)
+				{
+					this._scanTileByteSum[i] += level;
+				}
+			}
+			this._scanTileFrames++;
 		}
 
 		/// <summary>
@@ -728,17 +960,16 @@ namespace SDRSharp
 
 		private void FinishScanRound()
 		{
-			// 巡听（M39）：扫描这一趟跑完了，接着进试听阶段，不走下面的收摊逻辑。
-			// 收摊会还原频率与中心，而巡听正要拿它们当基准；它还会把结果并进列表
-			// 并播"上下键浏览"，与巡听的开场撞车。这两件事都由巡听自己按顺序做。
-			if (this._tourPending)
-			{
-				this.BeginTourListening();
-				return;
-			}
-			if (this._scanLoop)
+			// 轮次没跑满就先跑完再进下一阶段。第一轮把候选都找出来，
+			// 第二轮在原位置复核：轮间隔十几秒，噪声早换了相位，真台还钉在原处。
+			if (this._scanRound < this._scanPassTotal)
 			{
 				int found = this._scanFoundFrequencies.Count;
+				// 清单必须在并票之前取：AccumulateScanVote 会把本轮数组清空，
+				// 之后再取只能拿到空串，这条日志就永远看不出找到了什么。
+				string roundList = this.DescribeScanResultList();
+				// 本轮到此为止：并进投票表后清空本轮数组，避免并集累积越扫越多。
+				this.AccumulateScanVote();
 				this._scanRound++;
 				this._scanTileIndex = 0;
 				// 轮间停顿不采帧：这两秒频谱停在上一次的片位，采进去会污染下一片。
@@ -751,23 +982,37 @@ namespace SDRSharp
 				}
 				if (this._accessibilityAnnouncer.DiagEnabled)
 				{
-					this._accessibilityAnnouncer.Diag("SCAN round end round=" + (this._scanRound - 1) + " found=" + found + " rejected=" + this._signalRejectedCount + " rej=" + this._signalRejectedSample + " list=" + this.DescribeScanResultList());
+					this._accessibilityAnnouncer.Diag("SCAN round end round=" + (this._scanRound - 1) + " found=" + found + " voteRounds=" + this._scanVoteRounds + " kept=" + this.CountScanVoteKept() + " noise=" + this.spectrumAnalyzer.GetNoiseFloorInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " span=" + this.spectrumAnalyzer.GetSpectrumSpanInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " rejected=" + this._signalRejectedCount + " dc=" + this._signalRejectedDcCount + " rej=" + this._signalRejectedSample + " list=" + roundList);
 				}
-				// 循环时安静得让人以为程序卡了，每轮报一句进度。
-				this._accessibilityAnnouncer.Announce("第 " + (this._scanRound - 1) + " 轮，累计 " + found + " 个信号", false);
+				// 每轮报一句进度，否则这段安静得让人以为程序卡了。
+				// 这时候还没复核完，不能报"稳定"——那等于把噪声当成了确认过的台；
+				// 复核后到底剩几个，由试听开场那一句统一说。
+				this._accessibilityAnnouncer.Announce("第 " + (this._scanRound - 1) + " 轮，找到 " + found + " 个，正在复核", false);
 				return;
 			}
+			// 巡听（M39）：扫描这几趟跑完了，接着进试听阶段，不走下面的收摊逻辑。
+			// 收摊会还原频率与中心，而巡听正要拿它们当基准；它还会把结果并进列表
+			// 并播上下键浏览，与巡听的开场撞车。这两件事都由巡听自己按顺序做。
+			if (this._tourPending)
+			{
+				// 巡听不走 StopBandScan 的收摊，收票得自己来：
+				// 先把最后一轮并进投票表，再按命中轮数过滤，然后才进去试听。
+				this.AccumulateScanVote();
+				this.ApplyScanVoteToResults();
+				this.BeginTourListening();
+				return;
+			}
+
 			if (this._sweepActive)
 			{
 				if (this._accessibilityAnnouncer.DiagEnabled)
 				{
-					this._accessibilityAnnouncer.Diag("SCANALL band end idx=" + this._scanBandIndex + " position=" + (this._sweepPosition + 1) + "/" + this._sweepBands.Length + " found=" + this._scanFoundFrequencies.Count + " rejected=" + this._signalRejectedCount);
+					this._accessibilityAnnouncer.Diag("SCANALL band end idx=" + this._scanBandIndex + " position=" + (this._sweepPosition + 1) + "/" + this._sweepBands.Length + " found=" + this._scanFoundFrequencies.Count + " rejected=" + this._signalRejectedCount + " dc=" + this._signalRejectedDcCount);
 				}
 				this._sweepPosition++;
 				// 上一段最后一帧的样本不能带进下一段：换段后频谱内容完全不同，
 				// 留着会让下一段的第一片拿旧样本凑多数票。
-				this._scanSampleFrequencies.Clear();
-				this._scanSampleLevels.Clear();
+				this.ResetTileFrames();
 				if (this.BeginSweepBand())
 				{
 					return;
@@ -803,8 +1048,7 @@ namespace SDRSharp
 				this.AbortTourState(true);
 			}
 			// 片内样本用完即弃，扫描结束不能留一堆数组在堆上。
-			this._scanSampleFrequencies.Clear();
-			this._scanSampleLevels.Clear();
+			this.ResetTileFrames();
 			if (this._scanTimer != null)
 			{
 				this._scanTimer.Stop();
@@ -843,13 +1087,21 @@ namespace SDRSharp
 					this._suppressBandConstraint = suppressBandConstraint;
 				}
 			}
+			// 扫描阶段被中途停掉（Escape、切波段、失败）：最后一轮往往只扫到一半，
+			// 先把手上这半轮并进投票表，再按命中轮数过滤。不并会白扫最后一轮；
+			// 不过滤就退回并集累积，越扫越多——那正是这次要治的病。
+			if (!sweep && this._scanVoteRounds > 0)
+			{
+				this.AccumulateScanVote();
+				this.ApplyScanVoteToResults();
+			}
 			int count = this._scanFoundFrequencies.Count;
 			// 撞顶提示必须在这里算：LoadScanResultsIntoSignalList 末尾会把 _scanFound* 清空，
 			// 之后再算永远是零条，那句提醒从来没有机会出现（1.8.2 之前一直如此）。
 			string saturation = (count > 0) ? this.DescribeScanSaturation() : null;
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency + " actualCenter=" + this.spectrumAnalyzer.CenterFrequency + " actualFreq=" + this.Frequency + " noise=" + this.spectrumAnalyzer.GetNoiseFloorInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ceil=" + this.DescribeScanCeiling().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " rejected=" + this._signalRejectedCount + " list=" + this.DescribeScanResultList());
+				this._accessibilityAnnouncer.Diag("SCAN stop rounds=" + this._scanRound + " voteRounds=" + this._scanVoteRounds + " found=" + count + " restoredCenter=" + this._scanOriginCenter + " restoredFreq=" + this._scanOriginFrequency + " actualCenter=" + this.spectrumAnalyzer.CenterFrequency + " actualFreq=" + this.Frequency + " noise=" + this.spectrumAnalyzer.GetNoiseFloorInDb().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ceil=" + this.DescribeScanCeiling().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " rejected=" + this._signalRejectedCount + " dc=" + this._signalRejectedDcCount + " list=" + this.DescribeScanResultList());
 				if (sweep)
 				{
 					this._accessibilityAnnouncer.Diag("SCANALL stop completed=" + (this._sweepCompleted ? "1" : "0") + " position=" + this._sweepPosition + "/" + this._sweepBands.Length + " found=" + count + " skipped=" + this._sweepSkipped + " elapsed=" + (int)(DateTime.Now - this._sweepStartedAt).TotalSeconds + " band=" + this._activeBandIndex + " freq=" + this.Frequency + " center=" + this.spectrumAnalyzer.CenterFrequency + " mode=" + this._vfo.DetectorType.ToString() + " volume=" + ((this.audioGainTrackBar != null) ? this.audioGainTrackBar.Value : -1) + " muted=" + (this._vfo.Muted ? "1" : "0"));
@@ -1082,12 +1334,12 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 电平天花板。GetLevelInDb 的算法是 offset 加点位字节乘显示范围再除以 255，
-		/// 字节封顶 255，所以读数存在一个固定上限，超过它的信号全被压成同一个数。
+		/// 电平天花板。扫描存的是「高于底噪多少」，而点位字节封顶 255、
+		/// 整屏极差最大就是显示范围，所以这个差值不可能超过 DisplayRange。
 		/// </summary>
 		private float DescribeScanCeiling()
 		{
-			return (float)this.spectrumAnalyzer.DisplayOffset + (float)this.spectrumAnalyzer.DisplayRange;
+			return (float)this.spectrumAnalyzer.DisplayRange;
 		}
 
 		/// <summary>
@@ -1138,8 +1390,7 @@ namespace SDRSharp
 			{
 				this.AbortTourState(true);
 			}
-			this._scanSampleFrequencies.Clear();
-			this._scanSampleLevels.Clear();
+			this.ResetTileFrames();
 			if (this._scanTimer != null)
 			{
 				this._scanTimer.Stop();
@@ -1151,6 +1402,7 @@ namespace SDRSharp
 			this.UpdateMuteButton();
 			this._scanFoundFrequencies.Clear();
 			this._scanFoundLevels.Clear();
+			this.ClearScanVote();
 			if (sweep)
 			{
 				// 全扫被用户打断：位置由他刚按的那下决定，不再还原；音量也不还原，
@@ -1217,7 +1469,8 @@ namespace SDRSharp
 			}
 			this._signalListFrequencies = frequencies;
 			this._signalListLevels = levels;
-			// 跨片的底噪各不相同，统一分级没有意义，置 NaN 让播报只念频率和分贝。
+			// 扫描存的已经是「高于底噪多少」，每条自带基准，所以这里没有统一底噪可记；
+			// 置 NaN 让「再减一次底噪」的路径整条失效，分级改由 DescribeDeltaLevel 直接判。
 			this._signalListNoiseDb = float.NaN;
 			this._signalListSnapshotMade = true;
 			this._signalListSnapshotAt = DateTime.Now;

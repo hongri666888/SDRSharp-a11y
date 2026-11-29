@@ -3399,9 +3399,12 @@ namespace SDRSharp
 
 		// 判断"这一格有没有信号"的门槛：比底噪高多少分贝。
 		// 8 分贝约为瀑布图上刚能看见一条线，25 分贝是广播级强信号。
-		private const float WeakSignalDb = 8f;
+		// 现场可调：门槛是最需要边听边试的量，硬编码一次就要重编译一轮。
+		// 改 A11y.WeakSignalDb 后重启程序生效，不必重新编译。
+		private static readonly float WeakSignalDb = Utils.GetIntSetting("A11y.WeakSignalDb", 8);
 
-		private const float StrongSignalDb = 25f;
+		// 同上：A11y.StrongSignalDb 可现场改，默认 25。
+		private static readonly float StrongSignalDb = Utils.GetIntSetting("A11y.StrongSignalDb", 25);
 
 		// 全局按键过滤器：在焦点控件处理之前截获频谱区／瀑布区按键。
 		private MainForm.SpectrumKeyFilter _spectrumKeyFilter;
@@ -7128,6 +7131,28 @@ namespace SDRSharp
 				return "强信号";
 			}
 			if (difference >= MainForm.WeakSignalDb)
+			{
+				return "信号";
+			}
+			return "底噪";
+		}
+
+		/// <summary>
+		/// 扫描/巡听用的分级：传进来的已经是「高于底噪多少」，不能再减一次当下的底噪。
+		/// 那是另一帧的数，减了会算出比整屏极差还大的差值（实测 24.9 对 13.1）。
+		/// 与 DescribeLevel 的唯一区别就是这里不做任何现读。
+		/// </summary>
+		private string DescribeDeltaLevel(float deltaDb)
+		{
+			if (float.IsNaN(deltaDb))
+			{
+				return null;
+			}
+			if (deltaDb >= MainForm.StrongSignalDb)
+			{
+				return "强信号";
+			}
+			if (deltaDb >= MainForm.WeakSignalDb)
 			{
 				return "信号";
 			}

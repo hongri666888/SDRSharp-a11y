@@ -25,11 +25,24 @@ namespace SDRSharp
 		/// </summary>
 		private static readonly bool RejectIsolatedSpike = Utils.GetBooleanSetting("A11y.RejectIsolatedSpike", true);
 
-		/// <summary>孤立尖峰的陡度门限（分贝）。默认 6，只在 RejectIsolatedSpike 开启时生效。</summary>
-		private static readonly int SpikeDropDb = Utils.GetIntSetting("A11y.SpikeDropDb", 6);
+		/// <summary>孤立尖峰的陡度门限（分贝）。默认 9，只在 RejectIsolatedSpike 开启时生效。</summary>
+		// 默认 9：八位量化的单点位噪声抖动本身就有三到五分贝，六分贝挡不住这类毛刺。
+		// 只查左右各一个点位，真实窄带载波的裙边降不到这个数，不会误删。
+		private static readonly int SpikeDropDb = Utils.GetIntSetting("A11y.SpikeDropDb", 9);
+
+		/// <summary>
+		/// 直流尖峰的排除半径（点位）。零表示关闭。
+		/// 直接采样时 ADC 偏置正好压在频谱中心，那是一根固定峰而不是台；
+		/// 扫描每换一片就换一次中心，它每片都冒出来一次、频率还次次不同，
+		/// 是最容易被当成新台收进列表的一类假信号。按点位算而不是按赫兹算，
+		/// 换采样率或换点数都不用跟着调。
+		/// </summary>
+		private static readonly int DcSpikeBins = Utils.GetIntSetting("A11y.DcSpikeBins", 3);
 
 		private int _signalRejectedCount;
 		private string _signalRejectedSample = string.Empty;
+		/// <summary>落在直流排除半径里被丢掉的条数，与尖峰剔除分开计，日志里各自成字段。</summary>
+		private int _signalRejectedDcCount;
 
 		private bool _signalListActive;
 		private int _signalListCursor;
@@ -226,6 +239,11 @@ namespace SDRSharp
 			Dictionary<string, int> seen = new Dictionary<string, int>();
 			int rejectedSpikes = 0;
 			StringBuilder rejectedSample = new StringBuilder();
+			// 排除半径按点位折算成赫兹：显示带宽除以点数就是每个点位的宽度。
+			long centerFrequency = this.spectrumAnalyzer.CenterFrequency;
+			int binCount = this.spectrumAnalyzer.SpectrumBinCount;
+			double binWidth = (binCount > 0) ? ((double)this.spectrumAnalyzer.DisplayedBandwidth / (double)binCount) : 0.0;
+			int rejectedDc = 0;
 			for (int i = 0; i < raw.Length; i++)
 			{
 				if (collectedFrequencies.Count >= MainForm.SignalListMaxCount)
@@ -242,6 +260,16 @@ namespace SDRSharp
 					continue;
 				}
 				float level = this.spectrumAnalyzer.GetLevelInDb(raw[i]);
+				// 位置判据先于形状判据：离中心太近的根本不用再看它长什么样。
+				if (MainForm.DcSpikeBins > 0 && binWidth > 0.0)
+				{
+					double offset = Math.Abs((double)(frequency - centerFrequency));
+					if (offset < binWidth * (double)MainForm.DcSpikeBins)
+					{
+						rejectedDc++;
+						continue;
+					}
+				}
 				// 峰宽判据：左右两个相邻点位都比峰低 SpikeDropDb 以上，说明这是单点位尖峰。
 				// 只删“两侧同时陡降”的，任一侧有肩部一律保留——真台的裙边不会两侧对称塌陷。
 				if (MainForm.RejectIsolatedSpike)
@@ -283,6 +311,7 @@ namespace SDRSharp
 			levels = collectedLevels.ToArray();
 			this._signalRejectedCount = rejectedSpikes;
 			this._signalRejectedSample = rejectedSample.ToString();
+			this._signalRejectedDcCount = rejectedDc;
 			return true;
 		}
 
@@ -345,7 +374,11 @@ namespace SDRSharp
 			float level = (index < this._signalListLevels.Length) ? this._signalListLevels[index] : float.NaN;
 			if (!float.IsNaN(level))
 			{
-				string verdict = this.DescribeSignalListLevel(level, this._signalListNoiseDb);
+				// 扫描来源存的是「高于底噪多少」，每条自带基准，不能再减一次底噪；
+				// 实时快照来源存的仍是绝对读数，得减快照里那份底噪。两者不能混用同一个函数。
+				string verdict = (this._signalListSource == MainForm.SignalListSource.Scan)
+					? this.DescribeDeltaLevel(level)
+					: this.DescribeSignalListLevel(level, this._signalListNoiseDb);
 				if (verdict != null)
 				{
 					stringBuilder.Append('，').Append(verdict);
