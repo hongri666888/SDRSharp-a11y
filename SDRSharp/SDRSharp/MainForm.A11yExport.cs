@@ -78,6 +78,10 @@ namespace SDRSharp
 			builder.Append("# 数据时间：").Append(taken.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("\r\n");
 			builder.Append("# 导出时间：").Append(now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("\r\n");
 			builder.Append("# 来源：").Append((this._signalListSource == MainForm.SignalListSource.Scan) ? "波段扫描" : "实时频谱快照").Append("\r\n");
+			// 单段扫描时当前的解调与带宽就是对的；全扫跨二十多段，解调逐段不同，
+			// 照抄导出这一刻的设置，就变成「十八个调频台标着 AM 六千赫」。
+			// 先用频率落点判一下这份结果是不是只来自一个波段。
+			bool scanSingleBand = true;
 			if (scanExport)
 			{
 				// 全扫会跨好几个波段，而 _activeBandIndex 是收摊后还原回来的那一个：
@@ -105,6 +109,11 @@ namespace SDRSharp
 				{
 					builder.Append("# 频率范围：").Append(MainForm.FormatFrequencySpanForFile(lowest)).Append(" 到 ")
 						.Append(MainForm.FormatFrequencySpanForFile(highest)).Append("\r\n");
+					if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+					{
+						MainForm.BandPreset scanned = MainForm._bandPresets[this._activeBandIndex];
+						scanSingleBand = lowest >= scanned.MinimumFrequency && highest <= scanned.MaximumFrequency;
+					}
 				}
 			}
 			else if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
@@ -114,8 +123,17 @@ namespace SDRSharp
 					.Append(MainForm.FormatFrequencySpanForFile(preset.MinimumFrequency)).Append(" 到 ")
 					.Append(MainForm.FormatFrequencySpanForFile(preset.MaximumFrequency)).Append("\r\n");
 			}
-			builder.Append("# 解调：").Append(this.DescribeDetectorType(this._vfo.DetectorType)).Append("\r\n");
-			builder.Append("# 带宽：").Append(MainForm.FormatBandwidth(this.FilterBandwidth)).Append("\r\n");
+			if (!scanExport || scanSingleBand)
+			{
+				builder.Append("# 解调：").Append(this.DescribeDetectorType(this._vfo.DetectorType)).Append("\r\n");
+				builder.Append("# 带宽：").Append(MainForm.FormatBandwidth(this.FilterBandwidth)).Append("\r\n");
+			}
+			else
+			{
+				// 数据里本来就没记逐条的模式，所以只能如实说明没记，
+				// 不能硬填一个看起来精确、其实只对最后一段成立的数。
+				builder.Append("# 解调与带宽：跨多个波段，逐段各自设置，未逐条记录\r\n");
+			}
 			// 扫描结果的底噪是逐片各不相同的，同一个分级没有意义，列表里就没留底噪；
 			// 这种情况下分级列留空，而不是硬凑一个「底噪」出来。
 			if (!float.IsNaN(this._signalListNoiseDb))
