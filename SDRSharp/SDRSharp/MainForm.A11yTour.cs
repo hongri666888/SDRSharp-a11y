@@ -95,6 +95,11 @@ namespace SDRSharp
 		private int _tourConfirmDefers;
 
 		/// <summary>
+		/// 没有争渡时按字数估出来的「上一句念完」时刻。有争渡时用朗读状态，不用这个值。
+		/// </summary>
+		private DateTime _tourSpeakUntil = DateTime.MinValue;
+
+		/// <summary>
 		/// 本轮连续跳过几个。连续跳满一轮说明这个波段已经静默，收摊，
 		/// 不能继续空转——循环巡听会一直念"已消失"念到天亮。
 		/// </summary>
@@ -184,6 +189,26 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 念一段巡听提示，并顺手记下它大概什么时候念完。
+		/// 有争渡时用 ZdsrSpeech.GetState 精确判断，这里只留一个空值；
+		/// 没有争渡（NVDA、讲述人走可访问名称那条路）读不到朗读状态，
+		/// 只能按字数估：每字一百二十毫秒、再留四百毫秒起步（实测中位数一百零八）。估多了只是多等一会儿，
+		/// 估少了就会重演 1.8.14 那次的「开场白只念一半」。
+		/// </summary>
+		private void AnnounceTourText(string text)
+		{
+			if (string.IsNullOrEmpty(text))
+			{
+				return;
+			}
+			bool fallback = ZdsrSpeech.GetState() < 0;
+			this._tourSpeakUntil = fallback
+				? DateTime.Now.AddMilliseconds(Math.Min(8000, 400 + 120 * text.Length))
+				: DateTime.MinValue;
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		/// <summary>
 		/// 扫描阶段跑完，接着进试听阶段。由 FinishScanRound 调用。
 		/// 这里不调 StopBandScan：那条路会还原频率与中心（巡听正要拿它们当基准）、
 		/// 会把结果并入列表并播"上下键浏览"，与巡听的开场撞车。
@@ -219,7 +244,7 @@ namespace SDRSharp
 			this._tourListening = true;
 			this._tourStartedAt = DateTime.Now;
 			this.EnsureTourTimer();
-			this._accessibilityAnnouncer.Announce(this.BuildTourStartText(), false);
+			this.AnnounceTourText(this.BuildTourStartText());
 			this.BeginTourStop("stay");
 		}
 
@@ -353,7 +378,7 @@ namespace SDRSharp
 				this._tourIndex = next;
 				if (silent)
 				{
-					this._accessibilityAnnouncer.Announce("已消失，跳过", false);
+					this.AnnounceTourText("已消失，跳过");
 					// 念完这句再复核下一台，不然三百多毫秒就被「第几个」盖过去。
 					this.BeginTourStop(action, TourConfirmMs + TourSkipAnnounceMs);
 				}
@@ -375,7 +400,7 @@ namespace SDRSharp
 					// （实测 10:52:35 两条同一个毫秒发出），合成一句才听得全。
 					roundBanner = "已消失，跳过。" + roundBanner;
 				}
-				this._accessibilityAnnouncer.Announce(roundBanner, false);
+				this.AnnounceTourText(roundBanner);
 				this.BeginTourStop(action, silent ? (TourConfirmMs + TourSkipAnnounceMs) : TourConfirmMs);
 				return;
 			}
@@ -423,11 +448,14 @@ namespace SDRSharp
 				{
 					return;
 				}
-				// 开场白还在念就再等一拍。它是五六十个字，实测只念了 435 毫秒就被
-				// 第一个台的播报打断，空格、左方向键、Escape 三个键的说明一次都没听全。
-				// 朗读状态 3 是在念、4 是空闲（ZdsrSpeech.GetState），比估时长可靠；
-				// 通道不可用时返回负一，这个判断自然不成立，退回原来的行为。
-				if (ZdsrSpeech.GetState() == 3 && this._tourConfirmDefers < 80)
+				// 上一句还在念就再等一拍。开场白五六十个字，1.8.14 之前实测只念了 435 毫秒
+				// 就被第一个台的播报打断，空格、左方向键、Escape 三个键的说明一次都没听全。
+				// 有争渡时用朗读状态精确判断（3 是在念、4 是空闲）；没有争渡时它返回负一，
+				// 这时改用 AnnounceTourText 按字数估出来的时刻，否则对 NVDA、讲述人等于没修。
+				int speechState = ZdsrSpeech.GetState();
+				bool stillSpeaking = (speechState == 3)
+					|| (speechState < 0 && DateTime.Now < this._tourSpeakUntil);
+				if (stillSpeaking && this._tourConfirmDefers < 80)
 				{
 					this._tourConfirmDefers++;
 					this._tourConfirmAt = DateTime.Now.AddMilliseconds(250);
@@ -485,7 +513,7 @@ namespace SDRSharp
 			}
 			this._tourDeadline = DateTime.Now.AddSeconds(TourStaySeconds);
 			this._tourListened++;
-			this._accessibilityAnnouncer.Announce(this.BuildTourStopText(), false);
+			this.AnnounceTourText(this.BuildTourStopText());
 		}
 
 		/// <summary>

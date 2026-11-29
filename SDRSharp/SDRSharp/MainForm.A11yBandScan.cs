@@ -621,7 +621,12 @@ namespace SDRSharp
 			// 一片一秒出头，十三片就是十四秒没有半点声音，盲人分不清是在扫还是已经卡死。
 			// 每四片报一次，两次之间留四秒多，够这一句念完。片数不足四片的不报——
 			// 三秒钟的事，打断反而多余。
-			if ((this._scanTileIndex % 4) == 0)
+			// 两种情形不报：
+			//   一、全频段扫描。每换一段自己有「第 N 段，波段名」，片数再插进来就是两套进度打架。
+			//   二、只剩最后一片。这句要念三秒，而扫完紧接着就是巡听开场或扫描结果，
+			//       必然从中间把它切掉 —— 报了等于没报，还多一条半截话（1.8.15 的副作用）。
+			if (!this._sweepActive && (this._scanTileIndex % 4) == 0
+				&& (this._scanTileCount - this._scanTileIndex) >= 2)
 			{
 				this._accessibilityAnnouncer.Announce("扫到第 " + this._scanTileIndex + " 片，共 " + this._scanTileCount + " 片", false);
 			}
