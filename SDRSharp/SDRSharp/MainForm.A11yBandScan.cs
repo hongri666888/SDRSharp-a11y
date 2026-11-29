@@ -110,6 +110,14 @@ namespace SDRSharp
 		/// 提示，用户一次都听不到。
 		/// </summary>
 		private string _sweepIntroText;
+		/// <summary>
+		/// 排队中的段落名。开场白要念四五秒，第一段往往四秒就扫完了，
+		/// 第二段的段名照旧立刻播就会把开场白尾巴切掉（1.8.18 实测只念到 83%，
+		/// 第一段的波段名整段丢失）。排队到念完再报：段名晚一两秒不影响判断，
+		/// 截掉半句却会让人以为程序卡了。
+		/// </summary>
+		private string _sweepPendingBandText;
+		private int _sweepSpeechHoldUntil;
 
 		/// <summary>本次要扫的波段序号，按频率升序。整段落在设备范围外的段不入队。</summary>
 		private int[] _sweepBands = new int[0];
@@ -535,11 +543,19 @@ namespace SDRSharp
 				string bandText = "第 " + (this._sweepPosition + 1) + " 段，" + preset.Name;
 				if (this._sweepIntroText != null)
 				{
-					this._accessibilityAnnouncer.Announce(this._sweepIntroText + "。" + bandText, false);
+					string mergedText = this._sweepIntroText + "。" + bandText;
 					this._sweepIntroText = null;
+					this._sweepSpeechHoldUntil = Environment.TickCount + EstimateSpeechMs(mergedText);
+					this._accessibilityAnnouncer.Announce(mergedText, false);
+				}
+				else if (unchecked(Environment.TickCount - this._sweepSpeechHoldUntil) < 0)
+				{
+					// 上一句还在念，先压着，等 ScanTimerTick 发现念完了再补报。
+					this._sweepPendingBandText = bandText;
 				}
 				else
 				{
+					this._sweepSpeechHoldUntil = Environment.TickCount + EstimateSpeechMs(bandText);
 					this._accessibilityAnnouncer.Announce(bandText, false);
 				}
 				return true;
@@ -596,6 +612,26 @@ namespace SDRSharp
 			return moved;
 		}
 
+		/// <summary>
+		/// 补报排队中的段落名。只在扫描期间调用；一直没排空也不会漏到下一次全扫，
+		/// 收摊时 ClearSweepState 会把它丢掉。
+		/// </summary>
+		private void FlushPendingSweepAnnouncement()
+		{
+			if (this._sweepPendingBandText == null)
+			{
+				return;
+			}
+			if (unchecked(Environment.TickCount - this._sweepSpeechHoldUntil) < 0)
+			{
+				return;
+			}
+			string text = this._sweepPendingBandText;
+			this._sweepPendingBandText = null;
+			this._sweepSpeechHoldUntil = Environment.TickCount + EstimateSpeechMs(text);
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
 		private void ScanTimerTick(object sender, EventArgs e)
 		{
 			if (!this._scanActive)
@@ -614,6 +650,8 @@ namespace SDRSharp
 				this.AbortBandScanForUserAction();
 				return;
 			}
+			// 排队中的段落名：上一句已经念完就补上，别一直压着。
+			this.FlushPendingSweepAnnouncement();
 			if (this._scanWaitTicks > 0)
 			{
 				this._scanWaitTicks--;
@@ -1238,6 +1276,8 @@ namespace SDRSharp
 			this._sweepWatchModeBefore = -1;
 			this._sweepMeterBefore = false;
 			this._sweepIntroText = null;
+			this._sweepPendingBandText = null;
+			this._sweepSpeechHoldUntil = 0;
 		}
 
 		/// <summary>
