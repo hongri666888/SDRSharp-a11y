@@ -308,7 +308,8 @@ namespace SDRSharp
 			this.GetTunableFrequencyRange(out tunableMin, out tunableMax);
 			List<int> queue = new List<int>();
 			int skipped = 0;
-			int estimatedSeconds = 0;
+			// 按毫秒累加再换算成秒：每段 3300、每片 850，整数除法的截断误差就没了。
+			int estimatedMs = 0;
 			for (int i = 0; i < MainForm._bandPresets.Length; i++)
 			{
 				MainForm.BandPreset candidate = MainForm._bandPresets[i];
@@ -335,19 +336,20 @@ namespace SDRSharp
 				{
 					tiles = 1;
 				}
-				int warmup = (tiles <= 3) ? MainForm.ScanWarmupTicks : MainForm.ScanWarmupTicksShort;
-				estimatedSeconds += (tiles * MainForm.ScanTicksPerTile + warmup) * 34 / 1000;
+				estimatedMs += 3300 + tiles * 850;
 			}
 			if (queue.Count == 0)
 			{
 				this._accessibilityAnnouncer.Announce("没有落在设备范围内的波段，无法全频段扫描", false);
 				return;
 			}
-			// 每次换段都要切模式、钳带宽、重启音频链路，按每段一点九秒估。
-			// 实测（2026-11-28，片宽 1632000，32 段 112 片）：全程 131.5 秒，
-			// 反算每段固定约 3.3 秒（含 2 秒预热）、每片约 0.23 秒。
-			// 原先按 0.6 秒估，32 段少报 40 秒（四成），所以这里放到 1.9 秒。
-			estimatedSeconds += queue.Count * 19 / 10;
+			// 两个常数来自 2026-11-29 11:56 那次完整全扫的逐段日志：32 段 112 片共 201 秒，
+			// 反算每段固定 3.3 秒、每片 0.85 秒，3.3×32 + 0.85×112 = 200.8，与实测差 0.2 秒。
+			// 旧算法是「34 毫秒一拍 ×（片内 32 拍 + 小段预热 100 拍）」再加每段 1.9 秒，
+			// 得出 259 秒，比实测多报 29%。偏差全在预热：小段实际只用 4.15 秒，
+			// 旧算法给 6.39 秒——把「最多等 100 拍」当成了「必然等满 100 拍」。
+			// 改成固定值后大段小段一起准，也不再依赖拍长这个随机器变化的量。
+			int estimatedSeconds = (estimatedMs + 500) / 1000;
 			if (this._signalListActive)
 			{
 				this.ExitSignalList(false);
