@@ -26,12 +26,19 @@ namespace SDRSharp
 		//       显示带宽的零点八五倍，强台常在边缘，所以停留必须自己把 VFO 挪到峰上。
 
 		/// <summary>
-		/// 每个信号停留多少秒。十秒：扫描改成八帧平均后一轮要三十秒上下，
-		/// 停留再按十五秒算，整趟就太长了。连续载波（广播、导航、通播）十秒足够听出是谁；
-		/// 话音类如果十秒只听到半句，按左方向键回到上一个就行，不会跳过。
-		/// 改只改这里，别处全是引用。
+		/// 每个信号停留多少秒，指纯听的时间，报名那一句不算在内。
+		/// 十秒：连续载波（广播、导航、通播）够听出是谁；话音类若只听到半句，
+		/// 按左方向键回到上一个即可，不会跳过。
+		/// 走配置 A11y.TourStaySeconds，改完重启就生效，不必重新编译。
 		/// </summary>
-		private const int TourStaySeconds = 10;
+		private static readonly int TourStaySeconds = Math.Max(2, Math.Min(60, SDRSharp.Radio.Utils.GetIntSetting("A11y.TourStaySeconds", 10)));
+
+		/// <summary>
+		/// 报名那句大概念多久，只用来算开场白里的总时长。
+		/// 实测中位二十九个字、调频段三十四五个字，按一百二十毫秒一个字约四秒。
+		/// 跳过台不占停留，所以总时长只是估计值。
+		/// </summary>
+		private const int TourAnnounceSeconds = 4;
 
 		/// <summary>巡听定时器间隔。只用来判超时和检测手动调频，一百毫秒足够，不必像扫描那样二十毫秒。</summary>
 		private const int TourTickMs = 100;
@@ -203,9 +210,22 @@ namespace SDRSharp
 			}
 			bool fallback = ZdsrSpeech.GetState() < 0;
 			this._tourSpeakUntil = fallback
-				? DateTime.Now.AddMilliseconds(Math.Min(8000, 400 + 120 * text.Length))
+				? DateTime.Now.AddMilliseconds(MainForm.EstimateSpeechMs(text))
 				: DateTime.MinValue;
 			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		/// <summary>
+		/// 按字数估一段话念完要多久（实测中位数一百零八毫秒每字，这里按一百二十算，宁可多等）。
+		/// 两处用它：没有争渡时判断朗读是否结束，以及把报名时间从停留时间里补回来。
+		/// </summary>
+		private static int EstimateSpeechMs(string text)
+		{
+			if (string.IsNullOrEmpty(text))
+			{
+				return 0;
+			}
+			return Math.Min(8000, 400 + 120 * text.Length);
 		}
 
 		/// <summary>
@@ -511,9 +531,12 @@ namespace SDRSharp
 			{
 				this._tourLevels[this._tourIndex] = live;
 			}
-			this._tourDeadline = DateTime.Now.AddSeconds(TourStaySeconds);
 			this._tourListened++;
-			this.AnnounceTourText(this.BuildTourStopText());
+			string stopText = this.BuildTourStopText();
+			// 报名要念三四秒。截止时间若从这一刻起算，「每个停 10 秒」实际只听了 7 秒
+			// （实测 stay 台间隔 10.49 秒，报名约 30 字、3.2 秒）。把这句的估时补上再起算。
+			this._tourDeadline = DateTime.Now.AddSeconds(TourStaySeconds).AddMilliseconds(MainForm.EstimateSpeechMs(stopText));
+			this.AnnounceTourText(stopText);
 		}
 
 		/// <summary>
@@ -762,7 +785,7 @@ namespace SDRSharp
 			int count = this._tourFrequencies.Length;
 			StringBuilder stringBuilder = new StringBuilder();
 			stringBuilder.Append("发现 ").Append(count).Append(" 个信号，每个停 ").Append(TourStaySeconds).Append(" 秒，一共 ");
-			stringBuilder.Append(MainForm.DescribeTourElapsed(count * TourStaySeconds));
+			stringBuilder.Append(MainForm.DescribeTourElapsed(count * (TourStaySeconds + TourAnnounceSeconds)));
 			if (this._tourLoop)
 			{
 				stringBuilder.Append("，循环巡听");
