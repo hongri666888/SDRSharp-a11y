@@ -64,6 +64,13 @@ namespace SDRSharp
 		private string BuildSignalListFileText(DateTime now)
 		{
 			StringBuilder builder = new StringBuilder();
+			// 两种来源的分贝含义不同：扫描存的是「高出底噪多少」，实时快照存的是绝对读数。
+			// 列名不跟着改，事后翻文件的人只能靠猜——同一个「强度」列在两份文件里指两件事。
+			bool scanExport = (this._signalListSource == MainForm.SignalListSource.Scan);
+			string levelHeader = scanExport ? "高出底噪(分贝)" : "读数(分贝)";
+			// 分级要拿绝对读数和底噪比。扫描结果这两样都没有（底噪逐片不同），
+			// 留着就是一整列空白，不如不写这一列。
+			bool hasGrade = !scanExport && !float.IsNaN(this._signalListNoiseDb);
 			builder.Append("# SDR# 信号记录\r\n");
 			// 两个时间都写：数据时间说明这份记录是哪一刻的频谱，导出时间说明文件是哪一刻生成的。
 			// 列表关掉后数组还在，隔一阵再导出，两者就会拉开差距，事后看文件也不必猜。
@@ -71,7 +78,36 @@ namespace SDRSharp
 			builder.Append("# 数据时间：").Append(taken.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("\r\n");
 			builder.Append("# 导出时间：").Append(now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("\r\n");
 			builder.Append("# 来源：").Append((this._signalListSource == MainForm.SignalListSource.Scan) ? "波段扫描" : "实时频谱快照").Append("\r\n");
-			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			if (scanExport)
+			{
+				// 全扫会跨好几个波段，而 _activeBandIndex 是收摊后还原回来的那一个：
+				// 文件里明明有 3.9 兆赫的条目，表头却写「中波广播 526.5 千赫 到 1.6065 兆赫」。
+				// 改成写这份文件实际覆盖到哪儿，跨几个波段都说得清。
+				long lowest = long.MaxValue;
+				long highest = 0L;
+				for (int i = 0; i < this._signalListFrequencies.Length; i++)
+				{
+					long hertz = this._signalListFrequencies[i];
+					if (hertz <= 0L)
+					{
+						continue;
+					}
+					if (hertz < lowest)
+					{
+						lowest = hertz;
+					}
+					if (hertz > highest)
+					{
+						highest = hertz;
+					}
+				}
+				if (highest > 0L)
+				{
+					builder.Append("# 频率范围：").Append(MainForm.FormatFrequencySpanForFile(lowest)).Append(" 到 ")
+						.Append(MainForm.FormatFrequencySpanForFile(highest)).Append("\r\n");
+				}
+			}
+			else if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{
 				MainForm.BandPreset preset = MainForm._bandPresets[this._activeBandIndex];
 				builder.Append("# 波段：").Append(preset.Name).Append('，')
@@ -87,7 +123,12 @@ namespace SDRSharp
 				builder.Append("# 底噪：").Append(this._signalListNoiseDb.ToString("0.0", CultureInfo.InvariantCulture)).Append(" 分贝\r\n");
 			}
 			builder.Append("# 条数：").Append(this._signalListFrequencies.Length).Append("\r\n");
-			builder.Append("# 列：频率(赫)\t频率\t强度(分贝)\t分级\r\n");
+			builder.Append("# 列：频率(赫)\t频率\t").Append(levelHeader);
+			if (hasGrade)
+			{
+				builder.Append("\t分级");
+			}
+			builder.Append("\r\n");
 			for (int i = 0; i < this._signalListFrequencies.Length; i++)
 			{
 				long frequency = this._signalListFrequencies[i];
@@ -98,11 +139,14 @@ namespace SDRSharp
 				{
 					builder.Append(level.ToString("0.0", CultureInfo.InvariantCulture));
 				}
-				builder.Append('\t');
-				string verdict = this.DescribeSignalListLevel(level, this._signalListNoiseDb);
-				if (verdict != null)
+				if (hasGrade)
 				{
-					builder.Append(verdict);
+					builder.Append('\t');
+					string verdict = this.DescribeSignalListLevel(level, this._signalListNoiseDb);
+					if (verdict != null)
+					{
+						builder.Append(verdict);
+					}
 				}
 				builder.Append("\r\n");
 			}
