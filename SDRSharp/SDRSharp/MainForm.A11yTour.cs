@@ -831,16 +831,13 @@ namespace SDRSharp
 					stringBuilder.Append('，').Append(MainForm.FormatDecibels(level));
 				}
 			}
-			// 宽限那一轮要说清两件事：现在多弱、刚才多强。只说「高出底噪 2 分贝」，
-			// 人会以为这个台本来就弱，手上正好又按了空格，就把一个刚才还有 25 分贝的台
-			// 当成噪声放过去了。说了「刚才 10 分贝」，衰落和噪声一听就分得开。
-			if (holdForOneMoreRound)
+			// 宽限那一轮只报读数、不给结论：现在多弱、刚才多强，两个数摆在一起，
+			// 衰落还是噪声自己就听得出来。原来末尾还有一句「留一轮再确认」，
+			// 2026-11-29 实测整句 45 个字要念 3.9 秒，用户 0.5 秒就按了空格跳过——
+			// 后半句根本没人等到，留着只增加字数。
+			if (holdForOneMoreRound && !float.IsNaN(previousLevel))
 			{
-				if (!float.IsNaN(previousLevel))
-				{
-					stringBuilder.Append("，刚才 ").Append(MainForm.FormatDecibels(previousLevel));
-				}
-				stringBuilder.Append("，留一轮再确认");
+				stringBuilder.Append("，刚才 ").Append(MainForm.FormatDecibels(previousLevel));
 			}
 			return stringBuilder.ToString();
 		}
