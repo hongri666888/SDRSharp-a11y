@@ -3459,6 +3459,10 @@ namespace SDRSharp
 			// 首次进入提示：本次运行内只念一次，之后 Tab 回来不再重复。
 			SDRSharp.FrequencyEdit.FrequencyEdit.FirstFocusHint = this._accessibilityAnnouncer.FirstFocusHint;
 			ZdsrSpeech.TryInitialize();
+			// 键盘层先挂：消息过滤器与 KeyDown 兜底都在 WireSpectrumReader 里。
+			// 原先它是下面这段 try 的最后一句，命名环节任何一处抛异常都会让键盘层挂不上，
+			// 表现成「所有快捷键失灵」，而且一个字的日志都没有。
+			this.WireSpectrumReader();
 			this.ApplyControlAccessibleNames();
 			this.UpdateBandwidthAccessibleDescription();
 			this.filterBandwidthNumericUpDown.KeyDown -= this.filterBandwidthNumericUpDown_UserInput;
@@ -3588,10 +3592,15 @@ namespace SDRSharp
 				// 滑块的量程与单位：读屏默认只念裸刻度（"范围 滑块 5"），
 				// 无法判断是什么参数、5 代表多少。统一在这里补名称、说明与刻度换算。
 				this.ConfigureSliderSpeech();
-				this.WireSpectrumReader();
 			}
-			catch (Exception)
+			catch (Exception ex)
 			{
+				// 原先是空 catch：命名中途失败只影响名字，但失败原因一个字不留，
+				// 事后只能看到「某些控件念不出名字」，查不到是哪一处、什么异常。
+				if (this._accessibilityAnnouncer != null)
+				{
+					this._accessibilityAnnouncer.Diag("A11Y NAMES FAIL " + ex.GetType().Name + ":" + ex.Message);
+				}
 			}
 		}
 
@@ -3699,6 +3708,20 @@ namespace SDRSharp
 						if (this._owner._waterfallReaderActive)
 						{
 							this._owner.ExitWaterfallReader();
+						}
+						// 三个列表也是软焦点：不退的话，点了滑块之后方向键还在列表里走，
+						// 滑块纹丝不动——和上面两个朗读区是同一个问题。
+						if (this._owner._signalListActive)
+						{
+							this._owner.ExitSignalList(false);
+						}
+						if (this._owner._favoriteListActive)
+						{
+							this._owner.ExitFavoriteList(false);
+						}
+						if (this._owner._recordingListActive)
+						{
+							this._owner.ExitRecordingList(false);
 						}
 					}
 					return false;
@@ -3968,99 +3991,118 @@ namespace SDRSharp
 				}
 				if (this._owner._waterfallReaderActive)
 				{
-					bool waterfallHandled = true;
-					switch (key)
-					{
-						case Keys.F5:
-							if (ctrl || shift || alt)
-							{
-								waterfallHandled = false;
-							}
-							else
-							{
-								this._owner.RefreshWaterfallSnapshot();
-							}
-							break;
-						case Keys.Left:
-							this._owner.MoveWaterfallCursor(-1);
-							break;
-						case Keys.Right:
-							this._owner.MoveWaterfallCursor(1);
-							break;
-						case Keys.Up:
-							this._owner.MoveWaterfallFrame(-1);
-							break;
-						case Keys.Down:
-							this._owner.MoveWaterfallFrame(1);
-							break;
-						case Keys.Home:
-							this._owner.JumpWaterfallEdge(false);
-							break;
-						case Keys.End:
-							this._owner.JumpWaterfallEdge(true);
-							break;
-						case Keys.Space:
-							this._owner.TuneToWaterfallCursor();
-							break;
-						case Keys.Escape:
-							this._owner.ExitWaterfallReader();
-							break;
-						case Keys.Tab:
-							this._owner.ExitWaterfallReader();
-							waterfallHandled = false;
-							break;
-						default:
-							waterfallHandled = false;
-							break;
-					}
-					return waterfallHandled;
+					// 两份各写一遍时已经分叉过：频谱区的 P 键，这里判了三个修饰键，
+					// 兜底 KeyDown 只判 Ctrl。合成一份之后不存在两套口径。
+					return this._owner.HandleWaterfallReaderKey(key, ctrl, shift, alt);
 				}
 				if (!this._owner._spectrumReaderActive)
 				{
 					return false;
 				}
-				bool handled = true;
-				switch (key)
-				{
-					case Keys.Left:
-						this._owner.MoveSpectrumCursor(-1);
-						break;
-					case Keys.Right:
-						this._owner.MoveSpectrumCursor(1);
-						break;
-					case Keys.Home:
-						this._owner.JumpSpectrumEdge(false);
-						break;
-					case Keys.End:
-						this._owner.JumpSpectrumEdge(true);
-						break;
-					case Keys.Space:
-						this._owner.TuneToSpectrumCursor();
-						break;
-					case Keys.Escape:
-						this._owner.ExitSpectrumReader();
-						break;
-					case Keys.P:
-						if (ctrl && !shift && !alt)
-						{
-							this._owner.AnnounceStrongestPeak();
-						}
-						else
-						{
-							handled = false;
-						}
-						break;
-					case Keys.Tab:
-						// 用户要切走，顺手退出频谱区，但不吞掉 Tab。
-						this._owner.ExitSpectrumReader();
-						handled = false;
-						break;
-					default:
-						handled = false;
-						break;
-				}
-				return handled;
+				return this._owner.HandleSpectrumReaderKey(key, ctrl, shift, alt);
 			}
+		}
+
+		/// <summary>
+		/// 瀑布朗读区按一个键。消息过滤器与兜底 KeyDown 共用这一份：
+		/// 分两份写过一次，频谱区的 P 键就已经分叉（一边只判 Ctrl，一边判了三个修饰键）。
+		/// </summary>
+		private bool HandleWaterfallReaderKey(Keys key, bool ctrl, bool shift, bool alt)
+		{
+			bool handled = true;
+			switch (key)
+			{
+				case Keys.F5:
+					if (ctrl || shift || alt)
+					{
+						handled = false;
+					}
+					else
+					{
+						this.RefreshWaterfallSnapshot();
+					}
+					break;
+				case Keys.Left:
+					this.MoveWaterfallCursor(-1);
+					break;
+				case Keys.Right:
+					this.MoveWaterfallCursor(1);
+					break;
+				case Keys.Up:
+					this.MoveWaterfallFrame(-1);
+					break;
+				case Keys.Down:
+					this.MoveWaterfallFrame(1);
+					break;
+				case Keys.Home:
+					this.JumpWaterfallEdge(false);
+					break;
+				case Keys.End:
+					this.JumpWaterfallEdge(true);
+					break;
+				case Keys.Space:
+					this.TuneToWaterfallCursor();
+					break;
+				case Keys.Tab:
+					// 用户要切走，顺手退出瀑布区，但不吞掉 Tab。
+					this.ExitWaterfallReader();
+					handled = false;
+					break;
+				case Keys.Escape:
+					this.ExitWaterfallReader();
+					break;
+				default:
+					handled = false;
+					break;
+			}
+			return handled;
+		}
+
+		/// <summary>频谱朗读区按一个键，与瀑布那一份同一个理由。</summary>
+		/// <remarks>P 键要求 Ctrl 且无 Shift／Alt：Ctrl+Shift+P 之类不能落到「念最强峰」上。</remarks>
+		private bool HandleSpectrumReaderKey(Keys key, bool ctrl, bool shift, bool alt)
+		{
+			bool handled = true;
+			switch (key)
+			{
+				case Keys.Left:
+					this.MoveSpectrumCursor(-1);
+					break;
+				case Keys.Right:
+					this.MoveSpectrumCursor(1);
+					break;
+				case Keys.Home:
+					this.JumpSpectrumEdge(false);
+					break;
+				case Keys.End:
+					this.JumpSpectrumEdge(true);
+					break;
+				case Keys.Space:
+					this.TuneToSpectrumCursor();
+					break;
+				case Keys.Escape:
+					this.ExitSpectrumReader();
+					break;
+				case Keys.P:
+					if (ctrl && !shift && !alt)
+					{
+						this.AnnounceStrongestPeak();
+					}
+					else
+					{
+						handled = false;
+					}
+					break;
+				case Keys.Tab:
+					// 用户要切到别的控件，顺手退出频谱区，避免方向键一直被拦住。
+					this.ExitSpectrumReader();
+					handled = false;
+					break;
+				default:
+					handled = false;
+					break;
+			}
+			return handled;
 		}
 
 		/// <summary>
@@ -4104,52 +4146,7 @@ namespace SDRSharp
 			}
 			if (this._waterfallReaderActive)
 			{
-				bool waterfallHandled = true;
-				switch (e.KeyCode)
-				{
-					case Keys.F5:
-						if (e.Control || e.Shift || e.Alt)
-						{
-							waterfallHandled = false;
-						}
-						else
-						{
-							this.RefreshWaterfallSnapshot();
-						}
-						break;
-					case Keys.Left:
-						this.MoveWaterfallCursor(-1);
-						break;
-					case Keys.Right:
-						this.MoveWaterfallCursor(1);
-						break;
-					case Keys.Up:
-						this.MoveWaterfallFrame(-1);
-						break;
-					case Keys.Down:
-						this.MoveWaterfallFrame(1);
-						break;
-					case Keys.Home:
-						this.JumpWaterfallEdge(false);
-						break;
-					case Keys.End:
-						this.JumpWaterfallEdge(true);
-						break;
-					case Keys.Space:
-						this.TuneToWaterfallCursor();
-						break;
-					case Keys.Tab:
-						this.ExitWaterfallReader();
-						waterfallHandled = false;
-						break;
-					case Keys.Escape:
-						this.ExitWaterfallReader();
-						break;
-					default:
-						waterfallHandled = false;
-						break;
-				}
-				if (waterfallHandled)
+				if (this.HandleWaterfallReaderKey(e.KeyCode, e.Control, e.Shift, e.Alt))
 				{
 					e.Handled = true;
 					e.SuppressKeyPress = true;
@@ -4160,47 +4157,7 @@ namespace SDRSharp
 			{
 				return;
 			}
-			bool handled = true;
-			switch (e.KeyCode)
-			{
-				case Keys.Left:
-					this.MoveSpectrumCursor(-1);
-					break;
-				case Keys.Right:
-					this.MoveSpectrumCursor(1);
-					break;
-				case Keys.Home:
-					this.JumpSpectrumEdge(false);
-					break;
-				case Keys.End:
-					this.JumpSpectrumEdge(true);
-					break;
-				case Keys.Space:
-					this.TuneToSpectrumCursor();
-					break;
-				case Keys.Tab:
-					// 用户要切到别的控件，顺手退出频谱区，避免方向键一直被拦住。
-					this.ExitSpectrumReader();
-					handled = false;
-					break;
-				case Keys.Escape:
-					this.ExitSpectrumReader();
-					break;
-				case Keys.P:
-					if (e.Control)
-					{
-						this.AnnounceStrongestPeak();
-					}
-					else
-					{
-						handled = false;
-					}
-					break;
-				default:
-					handled = false;
-					break;
-			}
-			if (handled)
+			if (this.HandleSpectrumReaderKey(e.KeyCode, e.Control, e.Shift, e.Alt))
 			{
 				e.Handled = true;
 				e.SuppressKeyPress = true;
@@ -5317,7 +5274,10 @@ namespace SDRSharp
 				return frequency;
 			}
 			MainForm.BandPreset band = MainForm._bandPresets[this._activeBandIndex];
-			return (frequency < band.MinimumFrequency || frequency > band.MaximumFrequency) ? band.MinimumFrequency : frequency;
+			// 钳到最近的边界，不回弹到波段下限：回弹时按一下右就飞回起点，
+			// 108.000 这种端点永远坐不到，记频点、量音量都会被这一跳打断。
+			// 手打频率要跨波段走的是 ApplyFrequencyInput，不受这里影响。
+			return Math.Max(band.MinimumFrequency, Math.Min(band.MaximumFrequency, frequency));
 		}
 
 		private int ConstrainBandwidthForActiveBand(int bandwidth)
@@ -5923,6 +5883,17 @@ namespace SDRSharp
 		/// </summary>
 		private void SaveFavoriteStations()
 		{
+			if (this._favoritesLoadFailed)
+			{
+				// 读失败那次 _favoriteStations 是空的，照常写回等于用「表头 + 零条」覆盖用户原有的收藏。
+				// 宁可这次改动不落盘：文件可能只是被别的程序占着，下次启动还能读出来。
+				if (!this._favoritesSaveSkippedAnnounced && this._accessibilityAnnouncer != null)
+				{
+					this._favoritesSaveSkippedAnnounced = true;
+					this._accessibilityAnnouncer.Announce("收藏文件这次没读出来，改动不会保存，原文件没动", false);
+				}
+				return;
+			}
 			string[] array = new string[this._favoriteStations.Count];
 			for (int i = 0; i < this._favoriteStations.Count; i++)
 			{
@@ -8808,6 +8779,13 @@ namespace SDRSharp
 			this.SignalMeterTick();
 			this.WatchTick();
 			this.ListenLogTick();
+
+			// 后台播报的补发放在这一拍，它不属于任何功能开关：原先只挂在信号监视里，
+			// 监视关着（默认）时，朗读期间攒下的「录音缓冲区溢出」「信号出现或消失」永远补不出来。
+			if (this._accessibilityAnnouncer != null)
+			{
+				this._accessibilityAnnouncer.TryFlushBackground();
+			}
 		}
 
 		private void iqTimer_Tick(object sender, EventArgs e)
@@ -9470,7 +9448,7 @@ namespace SDRSharp
 				if (constrainedFrequency != e.Frequency)
 				{
 					e.Frequency = constrainedFrequency;
-					this._accessibilityAnnouncer.Announce("已超出波段范围，回到 " + MainForm.FormatFrequencyForBand(constrainedFrequency), false);
+					this._accessibilityAnnouncer.Announce("已超出波段范围，停在 " + MainForm.FormatFrequencyForBand(constrainedFrequency), false);
 				}
 				if (!this.SourceIsTunable)
 				{
@@ -10406,6 +10384,21 @@ namespace SDRSharp
 
 		private void SetModeState(int[] state)
 		{
+			if (state == null)
+			{
+				return;
+			}
+			// state[0..17] 是裸下标，和 FavoriteStateLength 之间没有编译期绑定。
+			// 现有调用点都先过 NormalizeModeState 或 ParseFavoriteState，这里只兜半条数组，
+			// 免得越界抛异常把整次恢复打断，而且只在诊断日志里留一行。
+			if (state.Length < 18)
+			{
+				if (this._accessibilityAnnouncer != null)
+				{
+					this._accessibilityAnnouncer.Diag("MODE STATE short len=" + state.Length);
+				}
+				return;
+			}
 			this._applyingModeState = true;
 			try
 			{

@@ -41,6 +41,12 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("扫描进行中，请先按 Escape 或 F9 结束扫描", false);
 				return;
 			}
+			// 巡听试听阶段也是：频率在自动跳，进列表之后空格会调到「已失效」的位置。
+			if (this._tourListening)
+			{
+				this._accessibilityAnnouncer.Announce("巡听进行中，请先按 F9 或 Escape 结束巡听", false);
+				return;
+			}
 			// 四个读屏区抢同一批方向键，进入一个必须退出其余三个。
 			// 用不播报的重载：紧接着就播"收藏列表，共几个"，不能先念一句"已退出频谱区"。
 			if (this._spectrumReaderActive)

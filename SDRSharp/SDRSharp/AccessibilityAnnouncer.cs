@@ -479,7 +479,18 @@ namespace SDRSharp
 			this._lastSpoken = DateTime.Now;
 			bool flag = ZdsrSpeech.Speak(text, true);
 			this.Diag("REPLAY len=" + text.Length + " rc=" + (flag ? "ok" : "fail"));
+			if (!flag && !this._replayUnavailableAnnounced)
+			{
+				// 重听只走争渡通道（后备通道靠临时改控件名，会弄脏读屏缓存，故意不用），
+				// 通道不可用时按 F11／F12 一点声音都没有。至少说一次「不可用」，
+				// 只念一遍，别让连按刷出十几条。
+				this._replayUnavailableAnnounced = true;
+				this.Announce("重听需要争渡读屏，当前不可用", false);
+			}
 		}
+
+		// 「重听不可用」每次运行只念一遍。
+		private bool _replayUnavailableAnnounced;
 		private void DebounceTimer_Tick(object sender, EventArgs e)
 		{
 			this._debounceTimer.Stop();
@@ -938,11 +949,12 @@ namespace SDRSharp
 		/// <summary>
 		/// 停止后台写线程并落盘。窗体关闭与进程退出都会调用，可重复调用。
 		/// </summary>
-		internal void ShutdownDiag()
+		/// <returns>写线程确实退出了才返回 true；超时未退返回 false。</returns>
+		internal bool ShutdownDiag()
 		{
 			if (!this._diagEnabled)
 			{
-				return;
+				return true;
 			}
 			System.Threading.Thread thread;
 			lock (this._diagWriterLock)
@@ -952,16 +964,17 @@ namespace SDRSharp
 			}
 			if (thread == null)
 			{
-				return;
+				return true;
 			}
 			this._diagWriterStop = true;
 			this._diagSignal.Set();
 			try
 			{
-				thread.Join(1500);
+				return thread.Join(1500);
 			}
 			catch (Exception)
 			{
+				return false;
 			}
 		}
 
@@ -971,20 +984,29 @@ namespace SDRSharp
 		/// 事后查问题时只会看到日志断在半路。
 		/// 线程退出时自己会关文件，所以这里直接重启即可，不需要再碰 _diagWriter。
 		/// </summary>
-		internal void RestartDiagWriter()
+		/// <returns>新线程起来了返回 true；旧线程没能停住返回 false，此时不写盘。</returns>
+		internal bool RestartDiagWriter()
 		{
 			if (!this._diagEnabled)
 			{
-				return;
+				// 诊断本来就没开：没有线程要重启，也不算失败。
+				return true;
 			}
 			if (this._diagWriterThread != null)
 			{
 				// 线程还在就别再起一个，两个线程抢同一个文件只会互相截断。
-				this.ShutdownDiag();
+				// 但「叫停」不等于「已经停」：Join 超时说明旧线程还卡在写盘上，
+				// 这时候起新线程就是两个写手抢同一个句柄，旧线程退出时还会把
+				// 新线程正在用的文件句柄 Dispose 掉。宁可不重启，让调用方如实报出去。
+				if (!this.ShutdownDiag())
+				{
+					return false;
+				}
 			}
 			this.StartDiagWriter();
 			// 这一行落在新文件里，是"线程真的回来了"的唯一证据。
 			this.Diag("RESTART DIAG ok");
+			return true;
 		}
 
 		private void DiagProcessExit(object sender, EventArgs e)

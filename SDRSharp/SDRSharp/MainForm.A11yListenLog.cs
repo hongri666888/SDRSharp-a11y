@@ -198,7 +198,10 @@ namespace SDRSharp
 			string stationName, string source, double seconds, string verdict)
 		{
 			StringBuilder line = new StringBuilder();
-			line.Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+			// 这行在段落结束时才写，但「时间」列要的是这一段开始听的那一刻：
+			// 十秒以上的段落，两者差整整一个时长，事后按时间对频点会全部错位。
+			DateTime startedAt = (seconds > 0.0) ? DateTime.Now.AddSeconds(-seconds) : DateTime.Now;
+			line.Append(startedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
 			line.Append(" | ").Append(frequency.ToString(CultureInfo.InvariantCulture));
 			line.Append(" | ").Append(detector.ToString());
 			line.Append(" | ").Append(MainForm.StripDetectorPrefix(detector, this.DescribeDetectorName(detector)));

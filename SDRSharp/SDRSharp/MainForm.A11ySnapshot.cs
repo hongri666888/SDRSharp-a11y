@@ -16,13 +16,15 @@ namespace SDRSharp
 		///
 		/// 内容取自和 Ctrl+F2 完全相同的两个入口（波段态 / 模式态），
 		/// 不另算一套，避免"念出来的"和"存下来的"打架。
-		/// 每次按都新增一个文件：文件名带秒，天然不会覆盖，也不需要"要不要覆盖"这种判断题。
+		/// 每次按都新增一个文件：文件名带秒，同一秒内重名时再补序号，不需要"要不要覆盖"这种判断题。
 		/// </summary>
 		private void ExportSettingsForKeyboard()
 		{
 			DateTime now = DateTime.Now;
 			string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "设置快照");
 			string path = Path.Combine(directory, "设置-" + now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt");
+			// 同名时加序号：按住快捷键一秒内能按出好几下，文件名只有秒就会互相覆盖。
+			path = MainForm.MakeUniqueFilePath(path);
 			string body;
 			try
 			{

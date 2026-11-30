@@ -935,10 +935,10 @@ namespace SDRSharp
 			}
 			this._receiverProbeActive = true;
 			this._receiverProbeDueTick = now + ReceiverProbeIntervalMs;
-			if (!this._receiverDetached)
-			{
-				this._receiverProbeDeadlineTick = now + ReceiverProbeWindowMs;
-			}
+			// 每次布防都要刷新窗口。原先只在「没拔出」时刷，拔出之后 deadline 停在
+			// 断开那一刻的 180 秒之后；用户过了 180 秒再插回，设备变动消息照样进来，
+			// 带着的却是一个过期 deadline，下一拍立刻判超时收工，「已重新接入」永远不播。
+			this._receiverProbeDeadlineTick = now + ReceiverProbeWindowMs;
 		}
 
 		private void ReceiverProbeTick()

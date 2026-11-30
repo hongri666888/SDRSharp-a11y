@@ -28,6 +28,8 @@ namespace SDRSharp
 			string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "信号列表");
 			string prefix = (this._signalListSource == MainForm.SignalListSource.Scan) ? "扫描-" : "信号-";
 			string path = Path.Combine(directory, prefix + now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt");
+			// 同一秒内连按不覆盖：文件名只有秒，而按键补发间隔是 30 毫秒。
+			path = MainForm.MakeUniqueFilePath(path);
 			try
 			{
 				System.IO.Directory.CreateDirectory(directory);

@@ -47,11 +47,13 @@ namespace SDRSharp
 		private const int ScanResultLimit = 200;
 
 		/// <summary>
-		/// 巡听扫描阶段跑几轮。默认两轮：一轮找候选，一轮在原位置复核。
-		/// 设一就回到原来的行为（不复核），代价是假台会直接进试听这一关。
+		/// 巡听扫描阶段跑几轮。默认一轮，只扫不投票。
+		/// 跑两轮要求同一个峰两次都出现，而深衰落的真台恰好只命中一轮
+		/// （实测 9.83048 第一轮 25 分贝、第二轮 6 到 7 分贝），改两轮等于把「漏台」
+		/// 搬回扫描层；一轮的代价只是假台会进试听，听完跳过就是。
 		/// 上限定三轮：再多只是拖时间，噪声两轮就已经换过相位了。
 		/// </summary>
-		private static readonly int TourScanPasses = Math.Max(1, Math.Min(3, Utils.GetIntSetting("A11y.TourScanPasses", 2)));
+		private static readonly int TourScanPasses = Math.Max(1, Math.Min(3, Utils.GetIntSetting("A11y.TourScanPasses", 1)));
 
 		/// <summary>扫描轮次之间的停顿（毫秒），刚好够念一句轮次播报。</summary>
 		private const int ScanLoopPauseMs = 2000;
@@ -173,6 +175,10 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("频谱数据还没准备好，请稍后再试", false);
 				return;
 			}
+			if (!this.EnsureSpectrumLevelsFresh("扫描"))
+			{
+				return;
+			}
 			if (!this.SourceIsTunable)
 			{
 				// 声卡、录音文件这类来源不能移动频谱中心，扫描只会在原地打转。
@@ -284,6 +290,10 @@ namespace SDRSharp
 			if (this.spectrumAnalyzer == null || this.spectrumAnalyzer.SpectrumBinCount <= 0)
 			{
 				this._accessibilityAnnouncer.Announce("频谱数据还没准备好，请稍后再试", false);
+				return;
+			}
+			if (!this.EnsureSpectrumLevelsFresh("扫描"))
+			{
 				return;
 			}
 			if (!this.SourceIsTunable)
@@ -1005,6 +1015,28 @@ namespace SDRSharp
 				}
 			}
 			this._scanTileFrames++;
+		}
+
+		/// <summary>
+		/// 扫描前确认频谱真的在更新。视图选「瀑布图」或「无」、或者面板被收起时，
+		/// 频谱分析仪不渲染，GetSpectrumLevel 读到的是上一帧：八帧平均等于同一帧复制八份，
+		/// 每一片都会在「当前中心频率所在的位置」上复现同一组假信号。
+		/// 信号监视早就有同款守卫（可见性 + 一秒陈旧），扫描这边原先只判了 SpectrumBinCount。
+		/// </summary>
+		private bool EnsureSpectrumLevelsFresh(string action)
+		{
+			if (this.spectrumAnalyzer == null || !this.spectrumAnalyzer.Visible
+				|| this.spectrumPanel == null || !this.spectrumPanel.Visible)
+			{
+				this._accessibilityAnnouncer.Announce("频谱没显示，没法" + action + "。请把视图切到频谱分析仪或两者，再试一次", false);
+				return false;
+			}
+			if ((DateTime.Now - this._lastSpectrumLevelUpdate).TotalMilliseconds > 1000.0)
+			{
+				this._accessibilityAnnouncer.Announce("频谱数据还没更新，没法" + action + "，请稍后再试", false);
+				return false;
+			}
+			return true;
 		}
 
 		/// <summary>

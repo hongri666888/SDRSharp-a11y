@@ -17,6 +17,13 @@ namespace SDRSharp
 		// 启动阶段读收藏时 announcer 还没建好，问题先攒着，等构造函数末尾再播。
 		private string _storageWarning;
 
+		// 读收藏抛异常时置真：内存里只剩一个空列表，任何写回都会把用户原有的收藏整份抹掉。
+		// 置真之后本次会话不再写收藏文件——代价是「这次改动没保存」，比「全都没了」小得多。
+		private bool _favoritesLoadFailed;
+
+		// 「不会保存」这句话每次会话只念一遍，避免每次增删收藏都重复。
+		private bool _favoritesSaveSkippedAnnounced;
+
 		private static string ProgramFolder
 		{
 			get { return AppDomain.CurrentDomain.BaseDirectory; }
@@ -69,7 +76,8 @@ namespace SDRSharp
 			}
 			catch (Exception ex)
 			{
-				this.NoteStorageWarning("读不出收藏电台文件，本次按空列表处理", ex);
+				this._favoritesLoadFailed = true;
+				this.NoteStorageWarning("读不出收藏电台文件，本次按空列表处理，改动不会写回", ex);
 				return string.Empty;
 			}
 			string legacy = Utils.GetStringSetting(MainForm.FavoriteStationsSettingKey, string.Empty);
@@ -218,6 +226,32 @@ namespace SDRSharp
 			this._storageWarning = null;
 			this._accessibilityAnnouncer.Diag("STORAGE warning " + text);
 			this._accessibilityAnnouncer.Announce(text + "，收藏文件在程序目录的收藏电台文件夹里", false);
+		}
+
+		/// <summary>
+		/// 同名文件已存在时改用「-2」「-3」……，绝不覆盖。
+		/// 导出与快照的文件名只到秒，而按住快捷键时系统每 30 毫秒补发一次按键：
+		/// 同一秒里按两下，第二下会把前一份直接盖掉，而前一份已经念过「已保存」。
+		/// </summary>
+		private static string MakeUniqueFilePath(string path)
+		{
+			if (!File.Exists(path))
+			{
+				return path;
+			}
+			string directory = Path.GetDirectoryName(path);
+			string name = Path.GetFileNameWithoutExtension(path);
+			string extension = Path.GetExtension(path);
+			for (int i = 2; i < 1000; i++)
+			{
+				string candidate = Path.Combine(directory,
+					name + "-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + extension);
+				if (!File.Exists(candidate))
+				{
+					return candidate;
+				}
+			}
+			return path;
 		}
 	}
 }

@@ -217,7 +217,9 @@ namespace SDRSharp
 			if (this._accessibilityAnnouncer != null)
 			{
 				this._accessibilityAnnouncer.Diag("SAMPLE RATE " + previous + " -> " + rate);
-				this._accessibilityAnnouncer.Announce("采样率已切换，" + MainForm.FormatSampleRate(rate), false);
+				// 后台通道：切换前端或开关短波直采时，这一句总在「已切换到……带宽……」之后二十毫秒到。
+				// 立即播报会把那句从中间切掉；后台通道只在读屏正念的时候进槽位，念完由二十毫秒节拍补发。
+				this._accessibilityAnnouncer.AnnounceBackground("采样率已切换，" + MainForm.FormatSampleRate(rate));
 			}
 		}
 

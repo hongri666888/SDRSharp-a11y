@@ -95,6 +95,19 @@ namespace SDRSharp
 			{
 				maxMinutes = 600;
 			}
+			// WAV 的两个长度字段都是 32 位有符号：数据超过 2G 就放不下，回放端会读成
+			// 0 时长，或者干脆判坏。文件固定 44.1 千赫、单声道、16 位，每秒 88200 字节，
+			// 2^31 字节只够 405 分钟——与配置的上限取小，不自动分段：分段会让盲人在不知情
+			// 的情况下多出几个文件，录音列表、时长、播放切换全要跟着改。
+			int maxBytesMinutes = (int)(((long)int.MaxValue - 1024L) / (2L * (long)RecorderOutputSampleRate) / 60L);
+			bool maxClamped = false;
+			if (maxMinutes > maxBytesMinutes)
+			{
+				maxMinutes = maxBytesMinutes;
+				maxClamped = true;
+			}
+			// 被钳了才提一句：正常配置下这句话没有任何信息量。
+			string maxNote = maxClamped ? "。配置的时长超过文件上限，最长录 " + maxMinutes + " 分钟" : string.Empty;
 			string folder = this.ResolveRecordingFolder();
 			long freeMegabytes = MainForm.GetFreeMegabytes(folder);
 			if (freeMegabytes >= 0 && freeMegabytes < RecorderMinFreeMegabytes)
@@ -165,10 +178,10 @@ namespace SDRSharp
 			}
 			if (fromWatch)
 			{
-				this._accessibilityAnnouncer.Announce("守听开始录音，" + this._accessibilityAnnouncer.FormatFrequency(frequency) + "，" + mode + "。信号消失会自动停止", false);
+				this._accessibilityAnnouncer.Announce("守听开始录音，" + this._accessibilityAnnouncer.FormatFrequency(frequency) + "，" + mode + "。信号消失会自动停止" + maxNote, false);
 				return;
 			}
-			this._accessibilityAnnouncer.Announce("开始录音，" + this._accessibilityAnnouncer.FormatFrequency(frequency) + "，" + mode + "。再按 Ctrl 加 R 停止", false);
+			this._accessibilityAnnouncer.Announce("开始录音，" + this._accessibilityAnnouncer.FormatFrequency(frequency) + "，" + mode + "。再按 Ctrl 加 R 停止" + maxNote, false);
 		}
 
 		/// <summary>
@@ -791,9 +804,13 @@ namespace SDRSharp
 				this._stopRequested = true;
 				Monitor.PulseAll(this._sync);
 			}
-			if (this._writer != null && this._writer.IsAlive)
+			if (this._writer != null && this._writer.IsAlive && !this._writer.Join(5000))
 			{
-				this._writer.Join(5000);
+				// 写线程卡在磁盘上没退：它随时可能继续往 _stream 和缓冲区里写。
+				// 这时候再由 UI 线程补尾块、关流，写出来的是两股交错的脏样本，
+				// 尾部还可能被截。整份判失败——FinalizeFile 见 _writeFailed 会删掉
+				// 临时文件，用户听到的是「没录到」，不是一个能播却满是杂音的文件。
+				this._writeFailed = true;
 			}
 			short[] tail = null;
 			int tailCount = 0;
@@ -806,7 +823,7 @@ namespace SDRSharp
 					this._pendingCount = 0;
 				}
 			}
-			if (tail != null && tailCount > 0)
+			if (!this._writeFailed && tail != null && tailCount > 0)
 			{
 				this.WriteSamples(tail, tailCount);
 			}

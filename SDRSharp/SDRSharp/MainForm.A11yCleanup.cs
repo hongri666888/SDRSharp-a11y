@@ -254,10 +254,12 @@ namespace SDRSharp
 					failed++;
 				}
 			}
+			bool diagRestartFailed = false;
 			if (touchesDiag)
 			{
 				// 不重启的话，本次会话后半程没有日志，而且不会有任何提示。
-				this._accessibilityAnnouncer.RestartDiagWriter();
+				// 旧线程没能停住时它拒绝起新线程（两个写手抢同一个文件），这里必须说出来。
+				diagRestartFailed = !this._accessibilityAnnouncer.RestartDiagWriter();
 			}
 			// 收藏是唯一"不可再生"的一类：文件送进回收站之后还要清内存，
 			// 否则退出时 SaveFavoriteStations 会用内存里的旧数据把文件重写回来，等于没删。
@@ -325,6 +327,10 @@ namespace SDRSharp
 					text.Append("。要真正腾出空间，还得清空回收站");
 				}
 			}
+			if (diagRestartFailed)
+			{
+				text.Append("。诊断日志写线程没能停下，本次会话后面的日志不会写盘");
+			}
 			this._accessibilityAnnouncer.Announce(text.ToString(), false);
 		}
 
@@ -387,13 +393,13 @@ namespace SDRSharp
 			switch (category)
 			{
 				case MainForm.ClearDataCategory.SignalList:
-					this.AddCleanupFiles(files, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "信号列表"), "*.txt");
+					this.AddCleanupFiles(files, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "信号列表"), "*.txt", null);
 					break;
 				case MainForm.ClearDataCategory.Snapshot:
-					this.AddCleanupFiles(files, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "设置快照"), "*.txt");
+					this.AddCleanupFiles(files, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "设置快照"), "*.txt", null);
 					break;
 				case MainForm.ClearDataCategory.ListenLog:
-					this.AddCleanupFiles(files, this.ResolveListenLogFolder(), "*.txt");
+					this.AddCleanupFiles(files, this.ResolveListenLogFolder(), "*.txt", null);
 					break;
 				case MainForm.ClearDataCategory.Diag:
 					this.AddCleanupDiagFiles(files);
@@ -401,16 +407,16 @@ namespace SDRSharp
 				case MainForm.ClearDataCategory.Recording:
 					// 录音目录可以在配置里改到别处，兜底目录也要一起清，
 					// 否则换了目录之后旧录音永远没人清理。
-					this.AddCleanupFiles(files, this.ResolveRecordingFolder(), "*.wav");
-					this.AddCleanupFiles(files, this.ResolveRecordingFallbackFolder(), "*.wav");
+					this.AddCleanupFiles(files, this.ResolveRecordingFolder(), "*.wav", "SDR-");
+					this.AddCleanupFiles(files, this.ResolveRecordingFallbackFolder(), "*.wav", "SDR-");
 					break;
 				case MainForm.ClearDataCategory.Favorites:
 					this.AddCleanupFile(files, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, MainForm.FavoriteFolderName, MainForm.FavoriteFileName));
 					break;
 				case MainForm.ClearDataCategory.All:
-					this.AddCleanupFiles(files, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "信号列表"), "*.txt");
-					this.AddCleanupFiles(files, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "设置快照"), "*.txt");
-					this.AddCleanupFiles(files, this.ResolveListenLogFolder(), "*.txt");
+					this.AddCleanupFiles(files, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "信号列表"), "*.txt", null);
+					this.AddCleanupFiles(files, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "设置快照"), "*.txt", null);
+					this.AddCleanupFiles(files, this.ResolveListenLogFolder(), "*.txt", null);
 					this.AddCleanupDiagFiles(files);
 					break;
 			}
@@ -446,11 +452,34 @@ namespace SDRSharp
 			files.Add(path);
 		}
 
-		private void AddCleanupFiles(List<string> files, string folder, string pattern)
+		/// <summary>
+		/// 按通配符收一批文件。filePrefix 是「这个目录里哪些文件确实是程序写的」：
+		/// 录音目录可以由配置项指到别处（比如整个盘的音乐目录），没有前缀就等于
+		/// 「用户指哪就删光哪」，所以录音只认 SDR- 开头的 wav。
+		/// </summary>
+		private void AddCleanupFiles(List<string> files, string folder, string pattern, string filePrefix)
 		{
 			if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
 			{
 				return;
+			}
+			// 没有文件名前缀的目录只认程序目录底下的那几个；越界的整个跳过，
+			// 不做「先删了再说」——回收站能恢复，但没人会想到去恢复。
+			if (string.IsNullOrEmpty(filePrefix))
+			{
+				string full;
+				try
+				{
+					full = Path.GetFullPath(folder);
+				}
+				catch (Exception)
+				{
+					return;
+				}
+				if (!full.StartsWith(AppDomain.CurrentDomain.BaseDirectory, StringComparison.OrdinalIgnoreCase))
+				{
+					return;
+				}
 			}
 			string[] found;
 			try
@@ -463,6 +492,11 @@ namespace SDRSharp
 			}
 			for (int i = 0; i < found.Length; i++)
 			{
+				if (!string.IsNullOrEmpty(filePrefix)
+					&& !Path.GetFileName(found[i]).StartsWith(filePrefix, StringComparison.OrdinalIgnoreCase))
+				{
+					continue;
+				}
 				this.AddCleanupFile(files, found[i]);
 			}
 		}

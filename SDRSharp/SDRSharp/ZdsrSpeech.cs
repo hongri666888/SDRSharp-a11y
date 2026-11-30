@@ -243,6 +243,9 @@ namespace SDRSharp
 			_initTts = null;
 			_speak = null;
 			_stopSpeak = null;
+			// 探测状态的那一个也是函数指针。漏清就是指向已经 FreeLibrary 的代码，
+			// 之后 GetState 一调就是访问冲突——try/catch 抓不住 AV，程序直接没。
+			_getSpeakState = null;
 		}
 
 		private static bool IsEnabledInConfig()

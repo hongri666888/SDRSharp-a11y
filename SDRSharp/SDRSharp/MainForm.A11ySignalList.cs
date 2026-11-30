@@ -97,6 +97,13 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("扫描进行中，请先按 Escape 或 F9 结束扫描", false);
 				return;
 			}
+			// 巡听试听阶段频率还在自己走：这时建列表，下一次按空格只会念「频率已变化，列表已失效」，
+			// Escape 也会先退列表、巡听还在跑。与扫描同样处理，先让用户停巡听。
+			if (this._tourListening)
+			{
+				this._accessibilityAnnouncer.Announce("巡听进行中，请先按 F9 或 Escape 结束巡听", false);
+				return;
+			}
 			if (this._signalListActive)
 			{
 				this.ExitSignalList();
@@ -644,17 +651,16 @@ namespace SDRSharp
 				return;
 			}
 			this._signalListActive = false;
-			// 立刻丢掉快照：留着会让人以为它还在跟着频谱走。
-			this._signalListFrequencies = new long[0];
-			this._signalListLevels = new float[0];
-			this._signalListNoiseDb = float.NaN;
-			this._signalListSnapshotMade = false;
-			this._signalListSource = MainForm.SignalListSource.Live;
-			this._signalListSort = MainForm.SignalListSort.Strength;
+			// 快照留着：全扫一次两百秒，扫完关掉列表再导出是真实用法。
+			// 这个方法还被「按 F5 或 F10 切到别的列表」调用，那条路径清空等于把结果一起带走；
+			// 列表本来就是一次性快照，下一次 F8 或 R 自己会覆盖，不存在「以为它还跟着频谱走」。
+			// 来源、采样时刻、排序都不复位：导出要用它们写表头，复位之后文件名会从「扫描」
+			// 变成「信号」、列头从「高出底噪」变成「读数」、排序说明也会跟行序对不上。
 			this._signalListCursor = 0;
 			if (announce)
 			{
-				this._accessibilityAnnouncer.Announce("已退出信号列表", false);
+				// 只给主动退出（Escape）的那条路念：被 F5／F10 顶掉时念了会和下一句挤在一起。
+				this._accessibilityAnnouncer.Announce("已退出信号列表，结果还在，Ctrl 加 Shift 加 E 可以导出", false);
 			}
 		}
 	}
