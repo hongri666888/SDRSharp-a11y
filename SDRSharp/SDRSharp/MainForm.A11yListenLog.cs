@@ -173,6 +173,27 @@ namespace SDRSharp
 			return string.Empty;
 		}
 
+		/// <summary>
+		/// 导出用：只看频率，不看模式。文件里逐条没有模式可对，
+		/// 能认出「这个频率我起过名」就够了；同一频率有多条收藏时取第一条有名字的。
+		/// </summary>
+		private string FindFavoriteNameByFrequency(long frequency)
+		{
+			if (this._favoriteStations == null)
+			{
+				return string.Empty;
+			}
+			for (int i = 0; i < this._favoriteStations.Count; i++)
+			{
+				MainForm.FavoriteStation station = this._favoriteStations[i];
+				if (station.Frequency == frequency && !string.IsNullOrEmpty(station.Name))
+				{
+					return station.Name;
+				}
+			}
+			return string.Empty;
+		}
+
 		private void WriteListenLogLine(long frequency, SDRSharp.Radio.DetectorType detector,
 			string stationName, string source, double seconds, string verdict)
 		{

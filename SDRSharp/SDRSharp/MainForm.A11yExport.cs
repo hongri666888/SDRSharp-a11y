@@ -145,10 +145,25 @@ namespace SDRSharp
 			// 行序就是列表里的显示顺序，而列表能在「按强度」和「按频率」之间切（L 键）。
 			// 文件里频率那一列不是单调的，读的人会以为排序坏了；写明按什么排的才说得清。
 			builder.Append("# 排序：").Append((this._signalListSort == MainForm.SignalListSort.Frequency) ? "按频率，从低到高" : "按强度，从强到弱").Append("\r\n");
+			// 台名只在确实有名字时才多一列：没人起过名的话，多一个空列只是噪声。
+			// 按频率查、不看模式——文件里逐条没记模式，能认出「这个频率我起过名」就够了。
+			bool hasName = false;
+			for (int i = 0; i < this._signalListFrequencies.Length; i++)
+			{
+				if (this.FindFavoriteNameByFrequency(this._signalListFrequencies[i]).Length > 0)
+				{
+					hasName = true;
+					break;
+				}
+			}
 			builder.Append("# 列：频率(赫)\t频率\t").Append(levelHeader);
 			if (hasGrade)
 			{
 				builder.Append("\t分级");
+			}
+			if (hasName)
+			{
+				builder.Append("\t台名");
 			}
 			builder.Append("\r\n");
 			for (int i = 0; i < this._signalListFrequencies.Length; i++)
@@ -169,6 +184,12 @@ namespace SDRSharp
 					{
 						builder.Append(verdict);
 					}
+				}
+				if (hasName)
+				{
+					// 有这一列就每行都留位：空名字写成空单元格，列数才不会随行变。
+					builder.Append('\t');
+					builder.Append(this.FindFavoriteNameByFrequency(frequency));
 				}
 				builder.Append("\r\n");
 			}

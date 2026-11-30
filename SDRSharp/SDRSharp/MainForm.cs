@@ -4325,6 +4325,11 @@ namespace SDRSharp
 					case Keys.Space:
 						this.ToggleRadioForKeyboard();
 						return true;
+					// 完整键位清单：三千八百字、念五分半。日常用裸 F1（只念当前位置），
+					// 这个组合是兜底，帮助文本里不要再把它写成主要入口。
+					case Keys.F1:
+						this.AnnounceFullShortcutHelp();
+						return true;
 					// AGC 参数：阈值 F6/F7、衰减 F8/F9、斜率 F11/F12。
 					// 跳过 F10 是有意的：F10 是系统级“激活菜单”键，可能被 WinForms 提前吃掉。
 					case Keys.F6:
@@ -7768,40 +7773,60 @@ namespace SDRSharp
 			return whole + "点" + fractionText + " " + unitName;
 		}
 
-		/// <summary>F1：把可用快捷键整体念一遍。盲人没法"看菜单发现"按键，只能靠这个。</summary>
+		/// <summary>
+		/// F1：只念当前位置用得上的那几条。
+		/// 完整清单三千八百字、按实测语速要念五分半——那不是一个能听完的长度，
+		/// 所以日常走这里，全量退到 Ctrl+Shift+F1 作兜底。
+		/// </summary>
 		private void AnnounceShortcutHelp()
 		{
 			string text;
 			if (this._waterfallReaderActive)
 			{
-				text = "瀑布区快捷键。左右键沿频率移动，上下键回看时间，上键更新、下键更早。";
-				text += "Home 和 End 到频率两端，F5 刷新快照，空格把电台调到当前频率。";
-				text += "F1 听这段帮助，Escape 退出；按 Tab 离开时也会自动退出瀑布区。";
+				text = "瀑布区。左右键沿频率移动，上下键回看时间，上键更新、下键更早。";
+				text += "Home 和 End 到频率两端，F5 刷新快照，空格把电台调到当前频率。Tab 或 Escape 退出。";
 			}
 			else if (this._spectrumReaderActive)
 			{
-				text = "快捷键。F1 听这段帮助，F2 汇报当前设置，F6 进入或退出频谱区。";
-				text += "在频谱区里：左右键按当前步进移动光标，Home 和 End 到显示范围两端，";
-				text += "空格把电台调到光标所在频率，Ctrl 加 P 列出当前范围的信号，Escape 退出。";
-				text += "按 Tab 离开时也会自动退出频谱区，其他界面保持原有操作。";
+				text = "频谱区。左右键按当前步进移动光标，Home 和 End 到显示范围两端，空格把电台调到光标所在频率，Ctrl 加 P 列出当前范围的信号。Tab 或 Escape 退出。";
 			}
 			else if (this._recordingListActive)
 			{
-				text = "录音列表快捷键。上下键逐条浏览录音，Home 和 End 到两端，回车或空格用系统播放器播放这一条。";
-				text += "列表按录音时间倒序，第 1 个就是最新录的那条，念的是时间、频率、模式和时长。";
-				text += "F1 听这段帮助，Escape 退出；按 Tab 离开时也会自动退出录音列表。";
+				text = "录音列表。上下键逐条浏览，Home 和 End 到两端，回车或空格用系统播放器播放这一条。";
+				text += "列表按录音时间倒序，第 1 个就是最新的，念的是时间、频率、模式和时长。Tab 或 Escape 退出。";
 			}
 			else if (this._favoriteListActive)
 			{
-				text = "收藏列表快捷键。上下键逐条浏览收藏，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，N 给这一条起名字或者改备注。";
-				text += "F1 听这段帮助，Escape 退出；按 Tab 离开时也会自动退出收藏列表。";
+				text = "收藏列表。上下键逐条浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，N 起名或改备注。Tab 或 Escape 退出。";
+			}
+			else if (this._signalListActive)
+			{
+				text = "信号列表。上下键逐条浏览，Home 和 End 到两端，空格把电台调到这里，R 重新扫描，L 在按强度和按频率之间切换排序，Ctrl 加 Shift 加 E 存成文本文件。Tab 或 Escape 退出。";
+			}
+			else if (this._tourListening)
+			{
+				text = "巡听中。空格跳到下一个，左方向键回上一个，Escape 停止。停留中自己调了频率，巡听就停在那儿。";
+			}
+			else if (this._scanActive)
+			{
+				// 这个标志同时覆盖 F9 的单波段预扫和裸 S 的全扫，所以只说两者都成立的话。
+				text = "扫描中。按 Escape 立刻停止；全频段扫描时再按 S 也能停。已经扫到的会进信号列表。";
 			}
 			else
 			{
-				text = "快捷键。F1 听这段帮助，F2 汇报当前设置，F6 进入或退出频谱区，F7 进入或退出瀑布区。";
-				text += "进入对应区域后可按 F1 听该区域的详细操作。";
-				text += "任何一段念不完，按 Escape 或者按住 Shift 就能打断，不会再冒出新的播报；按 F11 重听刚才那一句，连按往更早退，F12 往新的一条走。";
+				text = "常用键位。F2 汇报当前设置，F3 和 F4 调音量，F5 收藏列表，F6 频谱区，F7 瀑布区，F8 信号列表，F9 巡听，F10 录音列表，单按 S 全频段扫描，Ctrl 加 Shift 加 G 输入频率。";
+				text += "进入某个区域后按 F1，只念那个区域的键。";
 			}
+			// 这两句每个界面都成立，放在分支外面，省得六份各写一遍还写漏。
+			text += "念不完按 Escape 打断，F11 重听上一句，F12 往新走。";
+			text += "全部键位按 Ctrl 加 Shift 加 F1。";
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		/// <summary>Ctrl+Shift+F1：完整键位清单，三千八百字、约五分半。只作兜底，日常用 F1。</summary>
+		private void AnnounceFullShortcutHelp()
+		{
+			string text = "完整键位清单。单按 F1 只念当前位置相关的几条。";
 			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。";
 			text += "F5 打开或关闭收藏列表：上下键浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，Escape 退出。";
 			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，L 在按强度和按频率之间切换排序，进列表默认按强度，Escape 退出。";
