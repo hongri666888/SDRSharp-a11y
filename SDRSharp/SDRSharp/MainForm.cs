@@ -4468,7 +4468,8 @@ namespace SDRSharp
 			// Shift 精调：粗调负责快速跨越，精调负责临门一脚。
 			// 静噪精调落在 F3/F4，和粗调 Ctrl+Shift+F3/F4 同一组键，只差一个 Ctrl，不必记两对键。
 			// 代价是 F3/F4 无修饰是音量，手压在 Shift 上按会调成静噪——播报立刻念出静噪阈值，听得出。
-			// F1/F2 保留为同义键：1.8.28 之前只有这一处，用熟的人不必改手。
+			// F1/F2 不再参与静噪，保持空闲：F2 是状态播报，Shift 加 F2 与它只差一个修饰键，
+			// 放在同一对键上最容易误触；Shift 加 F1 同理让出来，以后留给别的用途。
 			// 频率与带宽也进这一组：频率步进细分成十分之一，带宽从百分之十降到百分之一。
 			// 前放增益不进这一组：设备增益是离散档位，TryAdjustGain 只能按档走，没有更细的台阶。
 			if (fineGroup)
@@ -4483,7 +4484,6 @@ namespace SDRSharp
 				}
 				switch (key)
 				{
-					case Keys.F1:
 					case Keys.F3:
 						this.AdjustSquelchForKeyboard(1, MainForm.SquelchFineStep);
 						return true;
@@ -7240,7 +7240,7 @@ namespace SDRSharp
 				{
 					// AM 阈值是一格一分贝的线性刻度，整体平移 150：0 是负 150，100 是负 50。
 					// 概览里补上等效门限，用户才知道当前设置会掐掉多弱的信号，
-					// 不必为了听这个值去按 Shift 加 F1 改一格再改回来。
+					// 不必为了听这个值去按 Shift 加 F3 或 F4 改一格再改回来。
 					// Ctrl+F2 的十八项原始清单仍念刻度值，那份是逐项核对用的。
 					text = "静噪 开，阈值 " + this.SquelchThreshold + "，约" + MainForm.FormatDecibels((float)(this.SquelchThreshold - 150));
 				}
