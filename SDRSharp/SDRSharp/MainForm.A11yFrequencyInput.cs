@@ -26,6 +26,7 @@ namespace SDRSharp
 			long maximum = 0L;
 			this.GetTunableFrequencyRange(out minimum, out maximum);
 			long target;
+			SDRSharp.Radio.DetectorType? targetMode;
 			using (FrequencyInputDialog dialog = new FrequencyInputDialog(before, minimum, maximum))
 			{
 				if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -35,8 +36,9 @@ namespace SDRSharp
 					return;
 				}
 				target = dialog.TargetFrequency;
+				targetMode = dialog.TargetMode;
 			}
-			this.ApplyFrequencyInput(target, before, minimum, maximum);
+			this.ApplyFrequencyInput(target, before, minimum, maximum, targetMode);
 		}
 
 		/// <summary>
@@ -82,12 +84,20 @@ namespace SDRSharp
 		/// 一是先按设备范围预检，超范围直接拒绝并念出上下限；
 		/// 二是写完之后回读比对，后端若仍夹了一下就整体回滚，绝不留半截状态。
 		/// </summary>
-		private void ApplyFrequencyInput(long target, long before, long minimum, long maximum)
+		private void ApplyFrequencyInput(long target, long before, long minimum, long maximum, SDRSharp.Radio.DetectorType? mode)
 		{
 			if (maximum > 0L && (target < minimum || target > maximum))
 			{
 				// 不做静默钳制：夹到边界上，听感就是“按了没反应”，而盲人无处得知是被夹住了。
-				this._accessibilityAnnouncer.Announce("频率超出设备范围，" + this.DescribeTunableRange(minimum, maximum) + "，当前 " + this._accessibilityAnnouncer.FormatFrequency(before), false);
+				string outOfRange = "频率超出设备范围，" + this.DescribeTunableRange(minimum, maximum) + "，当前 " + this._accessibilityAnnouncer.FormatFrequency(before);
+				if (mode.HasValue)
+				{
+					// 写了模式却没写单位：纯整数按赫兹算，多半就是这个原因才落到范围外。
+					// 不替他改量级（改错一个量级完全收不到台），但把两种能用的写法直接说出来，
+					// 省得他在“超范围”这句话上来回试。
+					outOfRange += "。没写单位时纯整数按赫兹算，要兆赫请加 M，或者写成带小数的，例如 118.1";
+				}
+				this._accessibilityAnnouncer.Announce(outOfRange, false);
 				return;
 			}
 			bool suppressBandConstraint = this._suppressBandConstraint;
@@ -115,9 +125,30 @@ namespace SDRSharp
 			{
 				// 埋点要放在分支之前：跨波段那条路下面会提前 return，
 				// 写在后面就永远记不到日志。
-				this._accessibilityAnnouncer.Diag("FREQ INPUT before=" + before + " target=" + target + " actual=" + actual + " band=" + this._activeBandIndex + " bandChanged=" + (bandChanged ? "1" : "0") + " mode=" + this._vfo.DetectorType.ToString());
+				this._accessibilityAnnouncer.Diag("FREQ INPUT before=" + before + " target=" + target + " actual=" + actual + " band=" + this._activeBandIndex + " bandChanged=" + (bandChanged ? "1" : "0") + " mode=" + this._vfo.DetectorType.ToString() + " want=" + (mode.HasValue ? mode.Value.ToString() : "-"));
 			}
-			if (bandChanged && this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			// 用户写了模式就按他说的来，不再套「波段原生模式」那条兜底。
+			// 两条互斥：说了 118.1AM 就是 118.1 兆赫调幅，不能因为航空波段的原生模式
+			// 恰好是 AM 就跳过、也不能反过来把它改成别的。
+			bool modeFailed = false;
+			if (mode.HasValue)
+			{
+				SDRSharp.Radio.DetectorType wantedMode = mode.Value;
+				RadioButton wantedButton = this.FindModeRadioButton(wantedMode);
+				if (wantedButton == null)
+				{
+					modeFailed = true;
+				}
+				else if (this._vfo.DetectorType != wantedMode)
+				{
+					// 只走单选按钮这条通路：它换解调器，并按这个波段这个模式的格子装参数，
+					// 但不做 SwitchDemodulatorByKeyboard 那套「搬去这个模式的归属波段」。
+					// 用户已经把频率说清了，再搬一次就是把 118.1 拖到中波去。
+					this.SelectModeRadioButton(wantedButton);
+					modeFailed = this._vfo.DetectorType != wantedMode;
+				}
+			}
+			else if (bandChanged && this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{
 				// 只改频率不改模式，会留下「航空通信 + WFM 200 千赫」
 				// 这种什么也收不到的组合。跨进新波段时
@@ -145,6 +176,10 @@ namespace SDRSharp
 			}
 			stringBuilder.Append("，").Append(this.DescribeDemodulator());
 			stringBuilder.Append("，带宽 ").Append(MainForm.FormatBandwidth(this.FilterBandwidth));
+			if (modeFailed)
+			{
+				stringBuilder.Append("，但这个模式没能生效");
+			}
 			stringBuilder.Append(this.DescribeSamplingSwitchHint());
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 		}
@@ -163,6 +198,7 @@ namespace SDRSharp
 		private readonly Button _okButton;
 		private readonly Button _cancelButton;
 		private long _targetFrequency;
+		private SDRSharp.Radio.DetectorType? _targetMode;
 
 		public long TargetFrequency
 		{
@@ -172,40 +208,49 @@ namespace SDRSharp
 			}
 		}
 
+		public SDRSharp.Radio.DetectorType? TargetMode
+		{
+			get
+			{
+				return this._targetMode;
+			}
+		}
+
 		public FrequencyInputDialog(long currentFrequency, long minimum, long maximum)
 		{
 			this._targetFrequency = 0L;
+			this._targetMode = null;
 			this.Text = "频率直达输入";
 			this.FormBorderStyle = FormBorderStyle.FixedDialog;
 			this.StartPosition = FormStartPosition.CenterParent;
 			this.MaximizeBox = false;
 			this.MinimizeBox = false;
 			this.ShowInTaskbar = false;
-			this.ClientSize = new Size(468, 158);
+			this.ClientSize = new Size(468, 178);
 
-			string hint = "输入频率，回车确认，Esc 取消。纯数字按赫兹；加 K 按千赫；加 M 按兆赫。";
+			string hint = "输入频率，回车确认，Esc 取消。纯数字按赫兹；加 K 按千赫；加 M 按兆赫。结尾可加模式，例如 118.1AM。";
 			if (maximum > 0L)
 			{
 				hint += "当前设备范围 " + (minimum / 1000L) + " 千赫 到 " + (maximum / 1000L) + " 千赫。";
 			}
 			this._hintLabel = new Label();
 			this._hintLabel.Text = hint;
-			this._hintLabel.Location = new Point(14, 12);
-			this._hintLabel.Size = new Size(440, 46);
+			this._hintLabel.Location = new Point(14, 10);
+			this._hintLabel.Size = new Size(440, 64);
 			this._hintLabel.AccessibleName = "输入说明";
 			this._hintLabel.TabStop = false;
 
 			this._inputBox = new TextBox();
-			this._inputBox.Location = new Point(14, 64);
+			this._inputBox.Location = new Point(14, 82);
 			this._inputBox.Size = new Size(440, 24);
 			this._inputBox.AccessibleName = "频率";
-			this._inputBox.AccessibleDescription = "输入数字。纯数字按赫兹，结尾加 K 按千赫，加 M 按兆赫。";
+			this._inputBox.AccessibleDescription = "输入数字。纯数字按赫兹，结尾加 K 按千赫，加 M 按兆赫。结尾还能加模式：AM、FM、NFM、LSB、USB、CW，例如 118.1AM 表示 118.1 兆赫调幅；带模式又带小数点、没写单位时按兆赫算。";
 			this._inputBox.Text = currentFrequency.ToString(CultureInfo.InvariantCulture);
 			this._inputBox.TabIndex = 0;
 
 			this._okButton = new Button();
 			this._okButton.Text = "确定";
-			this._okButton.Location = new Point(258, 104);
+			this._okButton.Location = new Point(258, 126);
 			this._okButton.Size = new Size(92, 30);
 			this._okButton.AccessibleName = "确定";
 			this._okButton.TabIndex = 1;
@@ -213,7 +258,7 @@ namespace SDRSharp
 
 			this._cancelButton = new Button();
 			this._cancelButton.Text = "取消";
-			this._cancelButton.Location = new Point(362, 104);
+			this._cancelButton.Location = new Point(362, 126);
 			this._cancelButton.Size = new Size(92, 30);
 			this._cancelButton.AccessibleName = "取消";
 			this._cancelButton.TabIndex = 2;
@@ -238,8 +283,9 @@ namespace SDRSharp
 		private void HandleOkClick(object sender, EventArgs e)
 		{
 			long hertz;
+			SDRSharp.Radio.DetectorType? mode;
 			string error;
-			if (!FrequencyInputParser.TryParse(this._inputBox.Text, out hertz, out error))
+			if (!FrequencyInputParser.TryParse(this._inputBox.Text, out hertz, out mode, out error))
 			{
 				// 不关闭对话框：错误用系统消息框说，读屏对它的支持最确定。
 				MessageBox.Show(this, error, "频率输入有误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -248,6 +294,7 @@ namespace SDRSharp
 				return;
 			}
 			this._targetFrequency = hertz;
+			this._targetMode = mode;
 			this.DialogResult = DialogResult.OK;
 			this.Close();
 		}
@@ -261,20 +308,54 @@ namespace SDRSharp
 		///   结尾 K / KHZ / 千(赫)  -> 千赫
 		///   结尾 M / MHZ / 兆(赫)  -> 兆赫
 		///   结尾 HZ / 赫          -> 赫兹
-		///   带小数点但没单位       -> 拒绝，要求补单位
+		///   带小数点但没单位       -> 拒绝，要求补单位（结尾带了模式时按兆赫处理）
+		///   结尾带模式（AM/FM/NFM/WFM/LSB/USB/DSB/CW/RAW） -> 顺带切到这个模式
 		/// 全角数字、全角小数点、空格、逗号、下划线会被规整掉。
 		/// </summary>
-		public static bool TryParse(string raw, out long hertz, out string error)
+		public static bool TryParse(string raw, out long hertz, out SDRSharp.Radio.DetectorType? mode, out string error)
 		{
+			mode = null;
 			hertz = 0L;
 			error = null;
 			string text = FrequencyInputParser.Normalize(raw);
 			if (text.Length == 0)
 			{
-				error = "请输入频率，例如 118000000、118000K 或 118M";
+				error = "请输入频率，例如 118000000、118000K、118M 或 118.1AM";
 				return false;
 			}
 			string lower = text.ToLowerInvariant();
+			// 先剥模式后缀，再解析单位——顺序不能反："am" 结尾里含单位 "m"，
+			// 反过来会把 118.1AM 解析成 "118.1A" 兆赫，直接报无法识别。
+			// 长后缀优先（wfm/nfm 在 fm 之前、dsb 在 sb 类之前），否则 145.5WFM 会被切成 "145.5W"。
+			string[] modeSuffixes = new string[] { "wfm", "nfm", "lsb", "usb", "dsb", "raw", "cw", "fm", "am" };
+			SDRSharp.Radio.DetectorType[] modeValues = new SDRSharp.Radio.DetectorType[]
+			{
+				SDRSharp.Radio.DetectorType.WFM,
+				SDRSharp.Radio.DetectorType.NFM,
+				SDRSharp.Radio.DetectorType.LSB,
+				SDRSharp.Radio.DetectorType.USB,
+				SDRSharp.Radio.DetectorType.DSB,
+				SDRSharp.Radio.DetectorType.RAW,
+				SDRSharp.Radio.DetectorType.CW,
+				SDRSharp.Radio.DetectorType.WFM,
+				SDRSharp.Radio.DetectorType.AM
+			};
+			for (int i = 0; i < modeSuffixes.Length; i++)
+			{
+				// 必须留至少一个字符：单写 "AM" 不是频率，交给下面的空串判据去报错。
+				if (lower.Length > modeSuffixes[i].Length && lower.EndsWith(modeSuffixes[i], StringComparison.Ordinal))
+				{
+					mode = modeValues[i];
+					text = text.Substring(0, text.Length - modeSuffixes[i].Length);
+					lower = text.ToLowerInvariant();
+					break;
+				}
+			}
+			if (text.Length == 0)
+			{
+				error = "请输入频率，例如 118000000、118000K、118M 或 118.1AM";
+				return false;
+			}
 			string numberPart = text;
 			double multiplier = 1.0;
 			bool unitGiven = false;
@@ -293,15 +374,25 @@ namespace SDRSharp
 			}
 			if (numberPart.IndexOf('.') >= 0 && !unitGiven)
 			{
-				// 145.5 究竟是 145.5 赫兹还是兆赫？猜错一个量级就完全收不到台，
-				// 与其替他猜，不如让他把单位写出来。
-				error = "带小数的频率请写清单位，例如 145.5M 表示 145.5 兆赫";
-				return false;
+				if (mode.HasValue)
+				{
+					// 写了模式就等于给了上下文：无线电里带小数的频率一律是兆赫
+					// （118.1AM、99.5FM、7.05LSB 都是这个写法）。没有上下文时才拒绝猜量级，
+					// 这里既有上下文、播报又会把完整频率念出来，猜错了用户一听就知道。
+					multiplier = 1000000.0;
+					unitGiven = true;
+				}
+				else
+				{
+					// 145.5 究竟是 145.5 赫兹还是兆赫？与其替他猜，不如让他把单位写出来。
+					error = "带小数的频率请写清单位，例如 145.5M 表示 145.5 兆赫，也可以写成 145.5USB";
+					return false;
+				}
 			}
 			decimal value;
 			if (!decimal.TryParse(numberPart, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value))
 			{
-				error = "无法识别这个频率，请只输入数字，可加 K 或 M";
+				error = "无法识别这个频率，请只输入数字，可加 K 或 M 做单位，也可在结尾加模式，例如 118.1AM";
 				return false;
 			}
 			if (value <= 0m)
