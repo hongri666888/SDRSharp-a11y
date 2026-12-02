@@ -5325,7 +5325,7 @@ namespace SDRSharp
 			}
 			else if (target != requestedTarget)
 			{
-				text = "已超出波段范围，回到 " + MainForm.FormatFrequencyForBand(current) + this.DescribeSamplingSwitchHint();
+				text = "已超出波段范围，停在 " + MainForm.FormatFrequencyForBand(current) + this.DescribeSamplingSwitchHint();
 			}
 			else
 			{

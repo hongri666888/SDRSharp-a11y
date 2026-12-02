@@ -541,7 +541,7 @@ namespace SDRSharp
 			long minimum;
 			long maximum;
 			this.GetTunableFrequencyRange(out minimum, out maximum);
-			this.ApplyFrequencyInput(frequency, before, minimum, maximum);
+			this.ApplyFrequencyInput(frequency, before, minimum, maximum, null);
 		}
 
 		private void RefreshSignalListByKey()
