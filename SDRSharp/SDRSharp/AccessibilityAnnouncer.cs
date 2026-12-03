@@ -478,6 +478,10 @@ namespace SDRSharp
 			}
 			this._lastSpoken = DateTime.Now;
 			bool flag = ZdsrSpeech.Speak(text, true);
+			if (!flag)
+			{
+				flag = NvdaSpeech.Speak(text, true);
+			}
 			this.Diag("REPLAY len=" + text.Length + " rc=" + (flag ? "ok" : "fail"));
 			if (!flag && !this._replayUnavailableAnnounced)
 			{
@@ -485,7 +489,7 @@ namespace SDRSharp
 				// 通道不可用时按 F11／F12 一点声音都没有。至少说一次「不可用」，
 				// 只念一遍，别让连按刷出十几条。
 				this._replayUnavailableAnnounced = true;
-				this.Announce("重听需要争渡读屏，当前不可用", false);
+				this.Announce("重听需要争渡或 NVDA 读屏，当前都不可用", false);
 			}
 		}
 
@@ -615,7 +619,15 @@ namespace SDRSharp
 			// 不会出现在剪贴板，也不会污染任何对外可见的文本。
 			string text2 = this._tailPadEnabled ? (text + this._tailPadText) : text;
 			int state = ZdsrSpeech.GetState();
+			// 优先级：争渡 → NVDA → 后备通道（讲述人与其他读屏走标准无障碍事件）。
+			// 只有前一个明确失败才轮到下一个，避免两个读屏同时在说话。
+			string channel = "zdsr";
 			bool flag = ZdsrSpeech.Speak(text2, interrupt);
+			if (!flag)
+			{
+				flag = NvdaSpeech.Speak(text2, interrupt);
+				channel = flag ? "nvda" : "uia";
+			}
 			this.Diag(string.Concat(new string[]
 			{
 				"SPEAK len=",
@@ -626,6 +638,8 @@ namespace SDRSharp
 				interrupt ? "1" : "0",
 				" rc=",
 				flag ? "ok" : "fail",
+				" ch=",
+				channel,
 				" st0=",
 				state.ToString(),
 				" text=[",

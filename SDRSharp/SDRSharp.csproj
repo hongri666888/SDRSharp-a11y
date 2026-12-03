@@ -113,6 +113,7 @@
     </Compile>
     <Compile Include="SDRSharp\Program.cs" />
     <Compile Include="SDRSharp\ZdsrSpeech.cs" />
+    <Compile Include="SDRSharp\NvdaSpeech.cs" />
     <Compile Include="SDRSharp\AccessibilityAnnouncer.cs" />
     <Compile Include="SDRSharp\A11yTrackBar.cs" />
     <Compile Include="SDRSharp\MainForm.A11yFrequencyInput.cs" />

@@ -760,6 +760,37 @@ namespace SDRSharp
 			}
 		}
 
+		/// <summary>
+		/// 只有「声卡 IQ 输入」这一个源用得到音频输入设备；RTL-SDR 这类 USB 前端和 IQ 文件重放
+		/// 都用不到。用不到时把下拉和它的标签一起藏掉，免得盲人 Tab 过去听到一串麦克风、
+		/// 立体声混音之类与收音无关的设备，也免得误选之后把解码链搞乱。
+		/// 切回声卡源时原样恢复，不改任何已保存的选择。
+		/// </summary>
+		private void UpdateAudioInputVisibility()
+		{
+			if (this.inputDeviceComboBox == null || this.iqSourceComboBox == null)
+			{
+				return;
+			}
+			string source = this.iqSourceComboBox.SelectedItem as string;
+			bool needed = source != null && source.IndexOf("声卡", StringComparison.Ordinal) >= 0;
+			if (this.inputDeviceComboBox.Visible == needed)
+			{
+				return;
+			}
+			this.inputDeviceComboBox.Visible = needed;
+			if (this.label11 != null)
+			{
+				this.label11.Visible = needed;
+			}
+			if (this._accessibilityAnnouncer != null && !this._initializing)
+			{
+				this._accessibilityAnnouncer.Announce(needed
+					? "当前信号源要用音频输入，已显示输入设备列表"
+					: "当前信号源不用音频输入，已隐藏输入设备列表", false);
+			}
+		}
+
 		/// <summary>当前是否没有任何音频流在跑：设备表只能在此时重入。</summary>
 		private bool IsAudioIdle()
 		{

@@ -7830,6 +7830,9 @@ namespace SDRSharp
 			text += "Ctrl 加 Shift 加 Home 增大带宽，End 减小带宽。";
 			text += "Ctrl 加 Shift 加上翻页键增大射频增益，下翻页键减小射频增益。";
 			text += "上面这些也都能精调：按住 Shift 加上下键，频率一次走当前步进的十分之一；加 Home 或 End，带宽一次约变百分之一。射频增益按设备档位走，没有更细的台阶。";
+			text += "等幅报的音调：Ctrl 加 Shift 加加号增大、加减号减小，只在 CW 模式下有意义。"
+			text += "切到 CW 以后听不到声音、或者声音尖得听不清，先调这个，范围是正负五十到两千赫。"
+
 			text += "Ctrl 加 Shift 加空格 开始或停止接收。";
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
 			text += "Ctrl 加 Shift 加 X 开关守听警戒，一个键循环三态：关、只看、看并录。守听只盯你正停着的这个频率，判据和信号监视一样，连续两次读数都不是底噪才算出现信号，出现和消失各念一次，衰落期三十秒内不重复念。看并录时出现信号会自动开始录音，信号消失且已录满十秒就自动停，停的时候把时长和文件位置一起念出来。换带宽、换模式、停止接收、到录音时长上限、磁盘快满这几种情况停录后，守听退回只看，不关闭。守听录音期间按 Ctrl 加 R，这一段继续录、改成手动，再按一次才停。开着守听时按 Ctrl 加 Shift 加 I 会被忽略，因为两者判据相同，同时开只会把同一句话念两遍。";
@@ -8292,6 +8295,7 @@ namespace SDRSharp
 		private void MainForm_Load(object sender, EventArgs e)
 		{
 			this.InitialiseSharpPlugins();
+			this.UpdateAudioInputVisibility();
 			this.scrollPanel.VerticalScroll.Value = Utils.GetIntSetting("menuPosition", 0);
 		}
 
@@ -8904,6 +8908,7 @@ namespace SDRSharp
 				}
 			}
 			this.NotifyPropertyChanged("SourceName");
+			this.UpdateAudioInputVisibility();
 		}
 
 		private void SelectWaveFile()
