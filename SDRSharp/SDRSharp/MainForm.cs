@@ -7153,9 +7153,15 @@ namespace SDRSharp
 		private string BuildBandModeStateText()
 		{
 			StringBuilder stringBuilder = new StringBuilder();
-			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length
+				&& this.FrequencyBelongsToActiveBand())
 			{
 				stringBuilder.Append(MainForm._bandPresets[this._activeBandIndex].Name).Append('，');
+			}
+			else if (this.FrequencyOutsideAllBands(this.Frequency))
+			{
+				// 频率已经跑出所有预置波段（例如 6.9 兆赫），再念旧波段名就是假信息。
+				stringBuilder.Append(MainForm.OutsideAnyBandText).Append('，');
 			}
 			stringBuilder.Append(MainForm.FormatFrequencyForBand(this.Frequency));
 			stringBuilder.Append('，').Append(this.DescribeDemodulator());
@@ -7259,6 +7265,11 @@ namespace SDRSharp
 				band = "未进入任何波段";
 				state = this.GetModeState();
 			}
+			if (this.FrequencyOutsideAllBands(this.Frequency))
+			{
+				// 参数仍旧读活动波段那一格（下次进它就是这套），但不能说「本波段」。
+				band = MainForm.OutsideAnyBandText;
+			}
 			StringBuilder stringBuilder = new StringBuilder();
 			stringBuilder.Append(band).Append("，").Append(this.DescribeDemodulator())
 				.Append("，本波段本模式独立参数，带宽 ").Append(MainForm.FormatBandwidth(state[0]));
@@ -7321,9 +7332,15 @@ namespace SDRSharp
 			this.SaveCurrentBandState();
 			StringBuilder stringBuilder = new StringBuilder();
 			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequencyFine(this.vfoFrequencyEdit.Frequency));
-			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			long statusFrequency = this.vfoFrequencyEdit.Frequency;
+			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length
+				&& this.FrequencyBelongsToActiveBand(statusFrequency))
 			{
 				stringBuilder.Append('，').Append(MainForm._bandPresets[this._activeBandIndex].Name);
+			}
+			else if (this.FrequencyOutsideAllBands(statusFrequency))
+			{
+				stringBuilder.Append('，').Append(MainForm.OutsideAnyBandText);
 			}
 			string demodulator = this.DescribeDemodulator();
 			if (demodulator != null)

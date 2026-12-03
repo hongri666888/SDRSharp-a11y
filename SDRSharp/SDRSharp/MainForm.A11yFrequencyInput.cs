@@ -10,6 +10,20 @@ namespace SDRSharp
 	public partial class MainForm
 	{
 		/// <summary>
+		/// 频率直达输入的应用级下限。RTL 前端把 MinimumTunableFrequency 报成 0（短波直接采样
+		/// 确实从 0 起），设备范围预检因此在 RTL 上形同虚设：只输 118 这种纯整数会被当成
+		/// 118 赫兹，一路调到硬件上还念「已调到」。取 100 千赫——比它更低的台这套设备也收
+		/// 不到，留一档余量又不至于拦掉长波。
+		/// </summary>
+		internal const long MinimumInputFrequencyHz = 100000L;
+
+		/// <summary>
+		/// 频率不在任何预置波段里时的统一措辞。活动波段是「上次进入的那个」，频率调到所有
+		/// 波段之外时它不会跟着变；播报若照读它的名字，就会把 6.9 兆赫说成「调频广播」。
+		/// </summary>
+		internal const string OutsideAnyBandText = "不属于任何波段";
+
+		/// <summary>
 		/// Ctrl+Shift+G：频率直达输入。
 		/// 只把用户给的数字和单位换算成赫兹，之后完全交给既有的 SetFrequency 通路，
 		/// 所以改频后的副作用（中心频率、VFO、波段归属）与手调一模一样，不另起一套。
@@ -80,12 +94,62 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 当前频率是否真的落在活动波段范围内。只回答事实，不改归属——改归属会让后面的
+		/// 模式键把参数写进另一个格子，那是另一件事。
+		/// </summary>
+		private bool FrequencyBelongsToActiveBand()
+		{
+			return this.FrequencyBelongsToActiveBand(this.Frequency);
+		}
+
+		private bool FrequencyBelongsToActiveBand(long frequency)
+		{
+			if (this._vfo == null)
+			{
+				return false;
+			}
+			if (this._activeBandIndex < 0 || this._activeBandIndex >= MainForm._bandPresets.Length)
+			{
+				return false;
+			}
+			MainForm.BandPreset active = MainForm._bandPresets[this._activeBandIndex];
+			return (frequency >= active.MinimumFrequency && frequency <= active.MaximumFrequency);
+		}
+
+		/// <summary>
+		/// 频率是否落在所有预置波段之外。与「不属于活动波段」不是一回事：活动波段为 -1
+		/// 时后者也会成立，而 145.5 兆赫其实在业余2米里，那样念就是假话。
+		/// </summary>
+		private bool FrequencyOutsideAllBands(long frequency)
+		{
+			return (this.FindBandIndexForFrequency(frequency) < 0);
+		}
+
+		/// <summary>
 		/// 把目标频率落到 VFO 上。两道关：
 		/// 一是先按设备范围预检，超范围直接拒绝并念出上下限；
 		/// 二是写完之后回读比对，后端若仍夹了一下就整体回滚，绝不留半截状态。
 		/// </summary>
 		private void ApplyFrequencyInput(long target, long before, long minimum, long maximum, SDRSharp.Radio.DetectorType? mode)
 		{
+			if (target < MainForm.MinimumInputFrequencyHz)
+			{
+				// 不替用户猜量级：118 既可能是 118 赫兹也可能是 118 兆赫，猜错一个量级就
+				// 完全收不到台，所以只把两种能用的写法说出来。
+				string tooLow = "频率太低，" + this._accessibilityAnnouncer.FormatFrequencyAt(target, 1L)
+					+ " 低于最低可用频率 " + this._accessibilityAnnouncer.FormatFrequency(MainForm.MinimumInputFrequencyHz)
+					+ "，当前 " + this._accessibilityAnnouncer.FormatFrequency(before);
+				if (mode.HasValue)
+				{
+					tooLow += "。没写单位时纯整数按赫兹算，要兆赫请加 M，或者写成带小数的，例如 118.1";
+				}
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("FREQ REJECT tooLow target=" + target + " floor=" + MainForm.MinimumInputFrequencyHz + " before=" + before + " want=" + (mode.HasValue ? mode.Value.ToString() : "-"));
+				}
+				this._accessibilityAnnouncer.Announce(tooLow, false);
+				return;
+			}
 			if (maximum > 0L && (target < minimum || target > maximum))
 			{
 				// 不做静默钳制：夹到边界上，听感就是“按了没反应”，而盲人无处得知是被夹住了。
@@ -126,6 +190,10 @@ namespace SDRSharp
 				// 埋点要放在分支之前：跨波段那条路下面会提前 return，
 				// 写在后面就永远记不到日志。
 				this._accessibilityAnnouncer.Diag("FREQ INPUT before=" + before + " target=" + target + " actual=" + actual + " band=" + this._activeBandIndex + " bandChanged=" + (bandChanged ? "1" : "0") + " mode=" + this._vfo.DetectorType.ToString() + " want=" + (mode.HasValue ? mode.Value.ToString() : "-"));
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled && !bandChanged && !this.FrequencyBelongsToActiveBand())
+			{
+				this._accessibilityAnnouncer.Diag("FREQ INPUT outsideBand freq=" + actual + " band=" + this._activeBandIndex);
 			}
 			// 用户写了模式就按他说的来，不再套「波段原生模式」那条兜底。
 			// 两条互斥：说了 118.1AM 就是 118.1 兆赫调幅，不能因为航空波段的原生模式
@@ -173,6 +241,11 @@ namespace SDRSharp
 			if (bandChanged && this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{
 				stringBuilder.Append("，已进入 ").Append(MainForm._bandPresets[this._activeBandIndex].Name);
+			}
+			else if (this.FrequencyOutsideAllBands(actual))
+			{
+				// 不属于任何预置波段就直说，不能让人以为还在上一个波段里。
+				stringBuilder.Append("，").Append(MainForm.OutsideAnyBandText);
 			}
 			stringBuilder.Append("，").Append(this.DescribeDemodulator());
 			stringBuilder.Append("，带宽 ").Append(MainForm.FormatBandwidth(this.FilterBandwidth));
@@ -229,9 +302,10 @@ namespace SDRSharp
 			this.ClientSize = new Size(468, 178);
 
 			string hint = "输入频率，回车确认，Esc 取消。纯数字按赫兹；加 K 按千赫；加 M 按兆赫。结尾可加模式，例如 118.1AM。";
+			long usableMinimum = (minimum > 0L) ? minimum : MainForm.MinimumInputFrequencyHz;
 			if (maximum > 0L)
 			{
-				hint += "当前设备范围 " + (minimum / 1000L) + " 千赫 到 " + (maximum / 1000L) + " 千赫。";
+				hint += "当前可用范围 " + (usableMinimum / 1000L) + " 千赫 到 " + (maximum / 1000L) + " 千赫。";
 			}
 			this._hintLabel = new Label();
 			this._hintLabel.Text = hint;
