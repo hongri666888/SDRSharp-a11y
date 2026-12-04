@@ -24,6 +24,217 @@ namespace SDRSharp
 		internal const string OutsideAnyBandText = "不属于任何波段";
 
 		/// <summary>
+		/// 波段名匹配用的规整：去空白、全角数字与括号转半角、字母转小写。
+		/// 只做字符串归一，不做任何频率换算。
+		/// </summary>
+		private static string NormalizeBandQuery(string raw)
+		{
+			if (string.IsNullOrEmpty(raw))
+			{
+				return string.Empty;
+			}
+			StringBuilder builder = new StringBuilder(raw.Length);
+			for (int i = 0; i < raw.Length; i++)
+			{
+				char c = raw[i];
+				if (char.IsWhiteSpace(c))
+				{
+					continue;
+				}
+				if (c == '（')
+				{
+					c = '(';
+				}
+				else if (c == '）')
+				{
+					c = ')';
+				}
+				else if (c >= '０' && c <= '９')
+				{
+					c = (char)('0' + (c - '０'));
+				}
+				else if (c >= 'Ａ' && c <= 'Ｚ')
+				{
+					c = (char)('a' + (c - 'Ａ'));
+				}
+				else if (c >= 'A' && c <= 'Z')
+				{
+					c = (char)(c + 32);
+				}
+				builder.Append(c);
+			}
+			return builder.ToString();
+		}
+
+		/// <summary>
+		/// 把「49米」「业余40米」「航空」这类波段名解析成预置波段的序号。
+		/// 纯数字不当波段名——那是在说频率，交给数字解析。
+		/// 命中多个时优先「名字完全相等」，其次「名字以输入结尾」（49米 → 短波49米）；
+		/// 仍不唯一就报错让用户写全，不替人挑一个：挑错就是把频率搬到另一个波段，盲人察觉不到。
+		/// 返回 false 且 error 为 null，表示这条输入压根不像波段名（例如 118.1 忘了写单位），
+		/// 调用方应当回到数字解析的错误提示。
+		/// </summary>
+		internal static bool TryResolveBandName(string raw, out int index, out string error)
+		{
+			index = -1;
+			error = null;
+			string query = MainForm.NormalizeBandQuery(raw);
+			if (query.Length == 0)
+			{
+				return false;
+			}
+			bool hasWord = false;
+			for (int i = 0; i < query.Length; i++)
+			{
+				if (!char.IsDigit(query[i]) && query[i] != '.')
+				{
+					hasWord = true;
+					break;
+				}
+			}
+			if (!hasWord)
+			{
+				return false;
+			}
+			int exact = -1;
+			int strongSuffix = -1;
+			int strongCount = 0;
+			int weakSuffix = -1;
+			int weakCount = 0;
+			int looseIndex = -1;
+			int looseCount = 0;
+			for (int i = 0; i < MainForm._bandPresets.Length; i++)
+			{
+				string name = MainForm.NormalizeBandQuery(MainForm._bandPresets[i].Name);
+				if (name == query)
+				{
+					exact = i;
+					break;
+				}
+				if (name.EndsWith(query, StringComparison.Ordinal))
+				{
+					// 「2米」既是业余2米，也挂在业余12米的尾巴上。
+					// 结尾前面紧挨着数字的算弱匹配，只有在没有强匹配时才用。
+					int at = name.Length - query.Length;
+					if (at > 0 && char.IsDigit(name[at - 1]))
+					{
+						weakCount++;
+						if (weakSuffix < 0)
+						{
+							weakSuffix = i;
+						}
+					}
+					else
+					{
+						strongCount++;
+						if (strongSuffix < 0)
+						{
+							strongSuffix = i;
+						}
+					}
+					continue;
+				}
+				if (name.IndexOf(query, StringComparison.Ordinal) >= 0)
+				{
+					looseCount++;
+					if (looseIndex < 0)
+					{
+						looseIndex = i;
+					}
+				}
+			}
+			if (exact >= 0)
+			{
+				index = exact;
+				return true;
+			}
+			if (strongCount == 1)
+			{
+				index = strongSuffix;
+				return true;
+			}
+			if (strongCount == 0 && looseCount == 1)
+			{
+				index = looseIndex;
+				return true;
+			}
+			if (strongCount == 0 && looseCount == 0 && weakCount == 1)
+			{
+				index = weakSuffix;
+				return true;
+			}
+			int matchCount = (strongCount > 0) ? strongCount : ((looseCount > 0) ? looseCount : weakCount);
+			if (matchCount == 0)
+			{
+				error = "没有叫这个名字的波段。可以写 短波49米、业余40米、航空通信、中波广播、调频广播，也可以直接输入频率。";
+				return false;
+			}
+			StringBuilder list = new StringBuilder();
+			list.Append("匹配到 ").Append(matchCount).Append(" 个波段：");
+			int shown = 0;
+			for (int i = 0; i < MainForm._bandPresets.Length && shown < 5; i++)
+			{
+				string name = MainForm.NormalizeBandQuery(MainForm._bandPresets[i].Name);
+				bool hit;
+				if (strongCount > 0)
+				{
+					if (!name.EndsWith(query, StringComparison.Ordinal))
+					{
+						continue;
+					}
+					int at = name.Length - query.Length;
+					hit = !(at > 0 && char.IsDigit(name[at - 1]));
+				}
+				else if (looseCount > 0)
+				{
+					hit = name.IndexOf(query, StringComparison.Ordinal) >= 0
+						&& !name.EndsWith(query, StringComparison.Ordinal);
+				}
+				else
+				{
+					hit = name.EndsWith(query, StringComparison.Ordinal);
+				}
+				if (!hit)
+				{
+					continue;
+				}
+				if (shown > 0)
+				{
+					list.Append("、");
+				}
+				list.Append(MainForm._bandPresets[i].Name);
+				shown++;
+			}
+			list.Append("。请把名字写完整一点，例如带上短波或业余");
+			error = list.ToString();
+			return false;
+		}
+
+		/// <summary>
+		/// 按波段序号跳进去：取该波段频率区间的中点，并显式指定该波段的原生模式。
+		/// 复用 ApplyFrequencyInput 的同一条通路（设备范围预检、写入后回读比对、跨波段换模式），
+		/// 不另起一套下发逻辑；模式显式给出，就不走「按模式搬频率」那条分支。
+		/// </summary>
+		private void ApplyBandJump(int bandIndex)
+		{
+			if (bandIndex < 0 || bandIndex >= MainForm._bandPresets.Length)
+			{
+				return;
+			}
+			MainForm.BandPreset preset = MainForm._bandPresets[bandIndex];
+			long center = preset.MinimumFrequency + (preset.MaximumFrequency - preset.MinimumFrequency) / 2L;
+			long before = this.Frequency;
+			long minimum = 0L;
+			long maximum = 0L;
+			this.GetTunableFrequencyRange(out minimum, out maximum);
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("BAND JUMP index=" + bandIndex + " name=" + preset.Name + " center=" + center + " from=" + before + " mode=" + preset.Mode.ToString());
+			}
+			this.ApplyFrequencyInput(center, before, minimum, maximum, preset.Mode);
+		}
+
+		/// <summary>
 		/// Ctrl+Shift+G：频率直达输入。
 		/// 只把用户给的数字和单位换算成赫兹，之后完全交给既有的 SetFrequency 通路，
 		/// 所以改频后的副作用（中心频率、VFO、波段归属）与手调一模一样，不另起一套。
@@ -41,6 +252,7 @@ namespace SDRSharp
 			this.GetTunableFrequencyRange(out minimum, out maximum);
 			long target;
 			SDRSharp.Radio.DetectorType? targetMode;
+			int targetBand = -1;
 			using (FrequencyInputDialog dialog = new FrequencyInputDialog(before, minimum, maximum))
 			{
 				if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -51,6 +263,12 @@ namespace SDRSharp
 				}
 				target = dialog.TargetFrequency;
 				targetMode = dialog.TargetMode;
+				targetBand = dialog.TargetBandIndex;
+			}
+			if (targetBand >= 0)
+			{
+				this.ApplyBandJump(targetBand);
+				return;
 			}
 			this.ApplyFrequencyInput(target, before, minimum, maximum, targetMode);
 		}
@@ -272,6 +490,7 @@ namespace SDRSharp
 		private readonly Button _cancelButton;
 		private long _targetFrequency;
 		private SDRSharp.Radio.DetectorType? _targetMode;
+		private int _targetBandIndex;
 
 		public long TargetFrequency
 		{
@@ -289,10 +508,20 @@ namespace SDRSharp
 			}
 		}
 
+		/// <summary>跳进某个预置波段的请求；-1 表示这次输入的是频率。</summary>
+		public int TargetBandIndex
+		{
+			get
+			{
+				return this._targetBandIndex;
+			}
+		}
+
 		public FrequencyInputDialog(long currentFrequency, long minimum, long maximum)
 		{
 			this._targetFrequency = 0L;
 			this._targetMode = null;
+			this._targetBandIndex = -1;
 			this.Text = "频率直达输入";
 			this.FormBorderStyle = FormBorderStyle.FixedDialog;
 			this.StartPosition = FormStartPosition.CenterParent;
@@ -301,7 +530,7 @@ namespace SDRSharp
 			this.ShowInTaskbar = false;
 			this.ClientSize = new Size(468, 178);
 
-			string hint = "输入频率，回车确认，Esc 取消。纯数字按赫兹；加 K 按千赫；加 M 按兆赫。结尾可加模式，例如 118.1AM。";
+			string hint = "输入频率，回车确认，Esc 取消。纯数字按赫兹；加 K 按千赫；加 M 按兆赫。结尾可加模式，例如 118.1AM。也能直接写波段名，例如 49米、业余40米、航空通信，会跳到该波段中间。";
 			long usableMinimum = (minimum > 0L) ? minimum : MainForm.MinimumInputFrequencyHz;
 			if (maximum > 0L)
 			{
@@ -318,7 +547,7 @@ namespace SDRSharp
 			this._inputBox.Location = new Point(14, 82);
 			this._inputBox.Size = new Size(440, 24);
 			this._inputBox.AccessibleName = "频率";
-			this._inputBox.AccessibleDescription = "输入数字。纯数字按赫兹，结尾加 K 按千赫，加 M 按兆赫。结尾还能加模式：AM、FM、NFM、LSB、USB、CW，例如 118.1AM 表示 118.1 兆赫调幅；带模式又带小数点、没写单位时按兆赫算。";
+			this._inputBox.AccessibleDescription = "输入数字。纯数字按赫兹，结尾加 K 按千赫，加 M 按兆赫。结尾还能加模式：AM、FM、NFM、LSB、USB、CW，例如 118.1AM 表示 118.1 兆赫调幅；带模式又带小数点、没写单位时按兆赫算。也可以直接写波段名，例如 49米、业余40米、航空通信，会跳到这个波段的中间频率。";
 			this._inputBox.Text = currentFrequency.ToString(CultureInfo.InvariantCulture);
 			this._inputBox.TabIndex = 0;
 
@@ -361,14 +590,30 @@ namespace SDRSharp
 			string error;
 			if (!FrequencyInputParser.TryParse(this._inputBox.Text, out hertz, out mode, out error))
 			{
+				// 数字解析失败，再当波段名试一次：「49米」「业余40米」这类输入本来就该按波段理解。
+				// 顺序不能反——118.1AM 里也带字母，先认波段会把合法频率判错。
+				int bandIndex;
+				string bandError;
+				if (MainForm.TryResolveBandName(this._inputBox.Text, out bandIndex, out bandError))
+				{
+					this._targetFrequency = 0L;
+					this._targetMode = null;
+					this._targetBandIndex = bandIndex;
+					this.DialogResult = DialogResult.OK;
+					this.Close();
+					return;
+				}
+				// 两边都不认：有波段提示就用波段那条（更具体），否则报数字那条。
 				// 不关闭对话框：错误用系统消息框说，读屏对它的支持最确定。
-				MessageBox.Show(this, error, "频率输入有误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				string message = (bandError != null) ? bandError : error;
+				MessageBox.Show(this, message, "输入有误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				this._inputBox.Focus();
 				this._inputBox.SelectAll();
 				return;
 			}
 			this._targetFrequency = hertz;
 			this._targetMode = mode;
+			this._targetBandIndex = -1;
 			this.DialogResult = DialogResult.OK;
 			this.Close();
 		}
