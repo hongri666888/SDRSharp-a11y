@@ -8240,6 +8240,12 @@ namespace SDRSharp
 			DetectorType native = MainForm._bandPresets[this._activeBandIndex].Mode;
 			if (this._vfo.DetectorType == native)
 			{
+				// 模式本来就等于本波段原生模式，上面 SelectModeRadioButton 那条路不会触发，
+				// 而 InitializeGUI 里的 SetModeState 用的是**所有波段共用**的全局模板。
+				// 结果是本波段自己那一格只有带宽被单独恢复过，静噪开关与阈值、步进、
+				// 滤波类型、AGC、频偏这些全停在全局模板上——表现就是「中波关掉静噪，
+				// 退出再进来又自己开了」。这里按同一格补装一次，和切模式进波段用同一份数据。
+				this.ApplyActiveBandStateForNativeMode();
 				return;
 			}
 			RadioButton modeButton = this.FindModeRadioButton(native);
@@ -8253,6 +8259,41 @@ namespace SDRSharp
 					+ " to=" + native + " freq=" + this.Frequency);
 			}
 			this.SelectModeRadioButton(modeButton);
+		}
+
+		/// <summary>
+		/// 波段归属已经确定、解调模式又正好等于该波段原生模式时，把这一格的完整参数
+		/// 装回界面。模式不同的时候由 SelectModeRadioButton 装同一格，不走这里；
+		/// 只有「模式已经对了」这一条路以前只恢复了带宽，其余参数会停在全局模式模板上。
+		/// 返回是否真的装了。
+		/// </summary>
+		private bool ApplyActiveBandStateForNativeMode()
+		{
+			if (this._vfo == null || this._initializing)
+			{
+				return false;
+			}
+			if (this._activeBandIndex < 0 || this._activeBandIndex >= MainForm._bandPresets.Length)
+			{
+				return false;
+			}
+			DetectorType native = MainForm._bandPresets[this._activeBandIndex].Mode;
+			if (this._vfo.DetectorType != native)
+			{
+				return false;
+			}
+			int[] state = this.GetBandModeState(this._activeBandIndex, native);
+			if (state == null)
+			{
+				return false;
+			}
+			this.SetModeState(state);
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("BAND STATE APPLY idx=" + this._activeBandIndex + " mode=" + native
+					+ " bw=" + state[0] + " squelch=" + state[4] + " thr=" + state[3]);
+			}
+			return true;
 		}
 
 		private void LoadSource(string name, string fqdn, int access)

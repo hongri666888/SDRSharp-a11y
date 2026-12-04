@@ -454,6 +454,13 @@ namespace SDRSharp
 					}
 				}
 			}
+			// 跨进新波段、而当前模式又正好是该波段的原生模式时，上面两条分支都不触发：
+			// 模式没变，SwitchDemodulatorByKeyboard 也不走，于是这个波段自己那一格
+			// （静噪、带宽、步进、滤波类型…）就没人装。补一次，语义与进波段一致。
+			if (bandChanged && !modeFailed)
+			{
+				this.ApplyActiveBandStateForNativeMode();
+			}
 			StringBuilder stringBuilder = new StringBuilder();
 			stringBuilder.Append("已调到 ").Append(this._accessibilityAnnouncer.FormatFrequencyFine(actual));
 			if (bandChanged && this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
