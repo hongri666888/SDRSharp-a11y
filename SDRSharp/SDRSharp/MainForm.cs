@@ -5104,7 +5104,9 @@ namespace SDRSharp
 			}
 			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled)
 			{
-				this._accessibilityAnnouncer.Diag("BAND SAVE idx=" + index + " mode=" + mode + " bw=" + clone[0] + " curBand=" + this._activeBandIndex + " curMode=" + (this._vfo == null ? "null" : this._vfo.DetectorType.ToString())
+				this._accessibilityAnnouncer.Diag("BAND SAVE idx=" + index + " mode=" + mode + " bw=" + clone[0]
+					+ " squelch=" + clone[4] + " thr=" + clone[3]
+					+ " curBand=" + this._activeBandIndex + " curMode=" + (this._vfo == null ? "null" : this._vfo.DetectorType.ToString())
 					+ " freq=" + this.Frequency);
 			}
 			MainForm.BandRuntimeState runtimeState = this.GetOrCreateBandRuntimeState(index);
@@ -8412,6 +8414,18 @@ namespace SDRSharp
 			if (!this._bandwidthUserAdjusted)
 			{
 				this.RestoreCurrentModeBandwidth();
+			}
+			// 启动装格在 InitializeGUI 里完成，那一刻 announcer 还没创建，BAND STATE APPLY 打不出来。
+			// 这里补一行界面真值：查「退出再进来参数有没有回来」不必再做配置对照实验，
+			// 也能直接对上 BAND SAVE 那一行看有没有存进去。
+			if (this._accessibilityAnnouncer != null && this._accessibilityAnnouncer.DiagEnabled
+				&& this._vfo != null && this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
+			{
+				int[] applied = this.GetModeState();
+				this._accessibilityAnnouncer.Diag("BAND STATE STARTUP idx=" + this._activeBandIndex
+					+ " mode=" + this._vfo.DetectorType
+					+ " bw=" + applied[0] + " squelch=" + applied[4] + " thr=" + applied[3]
+					+ " userAdj=" + (this._bandwidthUserAdjusted ? 1 : 0));
 			}
 			if (!Utils.GetBooleanSetting("A11y.AutoStart", true))
 			{

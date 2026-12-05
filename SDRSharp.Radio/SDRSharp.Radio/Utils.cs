@@ -74,10 +74,18 @@ namespace SDRSharp.Radio
 
 		public static double GetDoubleSetting(string name, double defaultValue)
 		{
-			double result;
-			if (double.TryParse(ConfigurationManager.AppSettings[name], NumberStyles.Number, (IFormatProvider)CultureInfo.InvariantCulture, out result))
+			// 配置文件 XML 坏掉时 ConfigurationManager 取值会抛异常；读不到就按默认值走，
+			// 不能让一次坏配置把整个程序挡在启动之前。
+			try
 			{
-				return result;
+				double result;
+				if (double.TryParse(ConfigurationManager.AppSettings[name], NumberStyles.Number, (IFormatProvider)CultureInfo.InvariantCulture, out result))
+				{
+					return result;
+				}
+			}
+			catch (Exception)
+			{
 			}
 			return defaultValue;
 		}
@@ -243,20 +251,32 @@ namespace SDRSharp.Radio
 
 		public static int GetIntSetting(string name, int defaultValue)
 		{
-			int result;
-			if (int.TryParse(ConfigurationManager.AppSettings[name], out result))
+			try
 			{
-				return result;
+				int result;
+				if (int.TryParse(ConfigurationManager.AppSettings[name], out result))
+				{
+					return result;
+				}
+			}
+			catch (Exception)
+			{
 			}
 			return defaultValue;
 		}
 
 		public static long GetLongSetting(string name, long defaultValue)
 		{
-			long result;
-			if (long.TryParse(ConfigurationManager.AppSettings[name], out result))
+			try
 			{
-				return result;
+				long result;
+				if (long.TryParse(ConfigurationManager.AppSettings[name], out result))
+				{
+					return result;
+				}
+			}
+			catch (Exception)
+			{
 			}
 			return defaultValue;
 		}
