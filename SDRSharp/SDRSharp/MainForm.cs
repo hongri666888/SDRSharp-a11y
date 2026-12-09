@@ -3386,12 +3386,31 @@ namespace SDRSharp
 		// 已念过的提示记在这里；进程重启后自然清空，等于"每次进软件重新提示一遍"。
 		private readonly HashSet<string> _spokenHints = new HashSet<string>();
 
-		// 方向键触发的播报必须整体延后：读屏软件自己处理方向键时，会在语音开始约 250ms 处
+		// 到波段边界的提示状态：记下已经提示过的方向与时刻（TickCount）。
+		// 0 表示这一轮还没提示过。频率一旦真的变化就清掉，下次再顶到边界会重新提示。
+		private int _tuneEdgeHintDir;
+
+		private int _tuneEdgeHintTick;
+
+		// 裸方向键触发的播报必须整体延后：读屏软件自己处理方向键时，会在语音开始约 250ms 处
 		// 把语音掐断，听感上等于"按了没反应"。取 300ms 留余量。依据见
 		// AccessibilityAnnouncer.AnnounceDelayed 的注释（P1.5 切位播报结论）。
+		// 只给「裸方向键」用（目前仅频谱光标）。组合键走 ShortcutAnnounceDelayMs，
+		// 别再往这里加调用点——带了 300ms 会白等。
 		private const int SpectrumKeyDelayMs = 300;
 
+		// 组合键连续操作的播报合并窗口：调谐、频率步进、射频增益、收藏跳转。
+		// 这几个键都带修饰键（Ctrl+Shift 或不带方向键），读屏不接管，
+		// 不需要 SpectrumKeyDelayMs 那 300ms 避险余量。但不能设成 0——
+		// AnnounceDelayed 靠“每次按键重置定时器”把按住键的连发合并成一句，
+		// 设 0 就变成每 30 毫秒念一条，反而盖住弱信号。
+		private const int ShortcutAnnounceDelayMs = 150;
+
 		private const int WaterfallKeyDelayMs = 300;
+
+		// 到波段边界后，同一方向按住不放只提示一次；隔了这么久才按才重新提示，
+		// 免得按住十几秒时反复念“到头”。
+		private const int TuneEdgeHintHoldMs = 8000;
 
 		private const int WaterfallTrendFrames = 8;
 
@@ -5320,26 +5339,38 @@ namespace SDRSharp
 			long target = this.ConstrainFrequencyForActiveBand(requestedTarget);
 			this.SetFrequency(target, false);
 			long current = this.vfoFrequencyEdit.Frequency;
-			string text;
-			if (current == previous)
-			{
-				text = "频率未变化，当前 " + this._accessibilityAnnouncer.FormatFrequencyFine(current);
-			}
-			else if (target != requestedTarget)
-			{
-				text = "已超出波段范围，停在 " + MainForm.FormatFrequencyForBand(current) + this.DescribeSamplingSwitchHint();
-			}
-			else
-			{
-				long difference = current - previous;
-				string directionText = difference > 0L ? "已调高 " : "已调低 ";
-				text = directionText + MainForm.FormatFrequencyStep((int)Math.Abs(difference)) + "，当前 " + this._accessibilityAnnouncer.FormatFrequencyFine(current) + this.DescribeSamplingSwitchHint();
-			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT TUNE dir=" + direction + " step=" + step + " fine=" + (fine ? "1" : "0") + " from=" + previous + " to=" + current);
 			}
-			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
+			if (current == previous)
+			{
+				// 没动就是被波段边界钳住了。以前这里念“频率未变化，当前 X”，可按住不放时
+				// 每 30 毫秒一次按键都会重置播报定时器，这句永远轮不到出声——实测最长一次
+				// 按住 12.8 秒按了 388 下，全程一句都没有，松手才知道到底了。
+				// 改成第一次就立即提示，同方向继续按保持安静。
+				if (target == requestedTarget)
+				{
+					return;
+				}
+				int edgeTick = Environment.TickCount;
+				if (this._tuneEdgeHintDir == direction && edgeTick - this._tuneEdgeHintTick < MainForm.TuneEdgeHintHoldMs)
+				{
+					return;
+				}
+				this._tuneEdgeHintDir = direction;
+				this._tuneEdgeHintTick = edgeTick;
+				this._accessibilityAnnouncer.Announce("到头 " + MainForm.FormatFrequencyForBand(current), false);
+				return;
+			}
+			this._tuneEdgeHintDir = 0;
+			// 只念频率。方向和步长都是用户自己按出来的，没必要复述：原来“已调高 1 千赫，
+			// 当前 90点678兆赫”20 个字，按实测 87 毫秒每字要念 1.7 秒；快速换台时几条语音
+			// 会叠在一起，把弱信号该有的安静时间占掉了。现在缩到“90点678兆赫”，0.8 秒念完。
+			// 跨 24 兆赫时的采样切换提示照旧拼在后面——那是状态变化，不能省。
+			string samplingHint = this.DescribeSamplingSwitchHint();
+			string text = this._accessibilityAnnouncer.FormatFrequencyFine(current) + (samplingHint == null ? string.Empty : samplingHint);
+			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.ShortcutAnnounceDelayMs);
 		}
 
 		private void AdjustFrequencyStep(int direction)
@@ -5372,22 +5403,22 @@ namespace SDRSharp
 			string text;
 			if (atBoundary)
 			{
-				text = (direction > 0 ? "已达最大频率步进 " : "已达最小频率步进 ") + stepText;
+				text = (direction > 0 ? "最大步进 " : "最小步进 ") + stepText;
 			}
 			else
 			{
-				text = "频率步进 " + stepText;
+				text = "步进 " + stepText;
 			}
 			long frequencyAfterStep = this.Frequency;
 			if (frequencyAfterStep != frequencyBeforeStep)
 			{
-				text += "，频率已对齐到 " + this._accessibilityAnnouncer.FormatFrequencyFine(frequencyAfterStep);
+				text += "，" + this._accessibilityAnnouncer.FormatFrequencyFine(frequencyAfterStep);
 			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT STEP dir=" + direction + " index=" + nextIndex + " step=" + step);
 			}
-			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
+			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.ShortcutAnnounceDelayMs);
 		}
 
 		/// <summary>
@@ -6322,7 +6353,7 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Diag("FAVORITE JUMP dir=" + diagDir + " from=" + current + " target=" + target + " actual=" + actual + " storedMode=" + (station.HasMode ? station.Mode.ToString() : "none") + " mode=" + actualMode + " modeChanged=" + (modeChanged ? "1" : "0") + " state=" + (stateRestored ? "restored" : "none") + " name=" + (string.IsNullOrEmpty(station.Name) ? "-" : station.Name) + " bandwidth=" + this.FilterBandwidth + " squelch=" + this.SquelchThreshold + "/" + (this.SquelchEnabled ? "1" : "0") + " index=" + (index + 1) + "/" + count + " band=" + this._activeBandIndex + " bandChanged=" + (bandChanged ? "1" : "0"));
 			}
-			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.SpectrumKeyDelayMs);
+			this._accessibilityAnnouncer.AnnounceDelayed(text, MainForm.ShortcutAnnounceDelayMs);
 		}
 
 		/// <summary>
@@ -6549,7 +6580,7 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT GAIN dir=" + direction + " gain_db10=" + gainTenthsDb);
 			}
-			this._accessibilityAnnouncer.AnnounceDelayed("射频增益 " + gainText + " 分贝", MainForm.SpectrumKeyDelayMs);
+			this._accessibilityAnnouncer.AnnounceDelayed("射频增益 " + gainText + " 分贝", MainForm.ShortcutAnnounceDelayMs);
 		}
 
 		private void ToggleSpectrumReader()
