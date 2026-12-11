@@ -13,6 +13,15 @@ namespace SDRSharp
 		/// </summary>
 		private const int WatchdogIdleMs = 3000;
 
+		/// <summary>
+		/// 「有数据但没声音」的门限。缓冲块数照常在涨，可样本峰值低于这个值就按静音算。
+		/// 正常话音频带峰值在 0.01 以上；静噪把样本乘成 1E-15、音量压到零、AGC 衰到底都在它之下。
+		/// </summary>
+		private const float WatchdogAudiblePeak = 1e-4f;
+
+		/// <summary>静音持续多久才报。太短会和「换台瞬间静噪关一下」混在一起。</summary>
+		private const int WatchdogSilentMs = 2500;
+
 		private IqLivenessTap _iqLivenessTap;
 		private long _watchdogIqBlocks;
 		private long _watchdogAudioBuffers;
@@ -22,6 +31,9 @@ namespace SDRSharp
 		private int _watchdogAudioIdleSince;
 		private int _watchdogState;
 		private bool _watchdogPlaying;
+		private int _watchdogAudioAudible;
+		private int _watchdogAudibleSince;
+		private int _watchdogLastPeakMicro;
 		private double _watchdogSampleRate;
 
 		/// <summary>
@@ -103,6 +115,7 @@ namespace SDRSharp
 				this._watchdogPrevAudioBuffers = audioBuffers;
 				this._watchdogIqIdleSince = now;
 				this._watchdogAudioIdleSince = now;
+				this._watchdogAudibleSince = now;
 				this._watchdogState = 0;
 			}
 
@@ -117,10 +130,25 @@ namespace SDRSharp
 				this._watchdogAudioIdleSince = now;
 			}
 
+			// 缓冲块数只证明「音频链路在跑」。静噪把样本乘成 1E-15、音量归零、AGC 衰减到底这些
+			// 情况块数照样在涨，读屏用户却突然听不见，界面上还在接收——所以再判一层峰值。
+			int audible = System.Threading.Volatile.Read(ref this._watchdogAudioAudible);
+			if (audible != 0)
+			{
+				this._watchdogAudibleSince = now;
+			}
+			// 扫描和巡听期间声音本来就被静音，那是设计如此，不能当故障报。
+			bool scanning = this._scanActive || this._tourListening;
+			if (scanning)
+			{
+				this._watchdogAudibleSince = now;
+			}
 			int previousState = this._watchdogState;
 			int state;
 			bool iqIdle = unchecked(now - this._watchdogIqIdleSince) >= MainForm.WatchdogIdleMs;
 			bool audioIdle = unchecked(now - this._watchdogAudioIdleSince) >= MainForm.WatchdogIdleMs;
+			bool audioSilent = !scanning && audible == 0
+				&& unchecked(now - this._watchdogAudibleSince) >= MainForm.WatchdogSilentMs;
 			if (iqIdle && audioIdle)
 			{
 				state = 1;
@@ -132,6 +160,10 @@ namespace SDRSharp
 			else if (audioIdle)
 			{
 				state = 3;
+			}
+			else if (audioSilent)
+			{
+				state = 4;
 			}
 			else
 			{
@@ -158,6 +190,21 @@ namespace SDRSharp
 				+ " from=" + previousState
 				+ " iq=" + iqBlocks
 				+ " audio=" + audioBuffers);
+			if (state == 4 && this._accessibilityAnnouncer.DiagEnabled)
+			{
+				SDRSharp.Radio.DetectorType silentDetector = (this._vfo == null)
+					? SDRSharp.Radio.DetectorType.AM
+					: this._vfo.DetectorType;
+				bool squelchOn = this.useSquelchCheckBox != null && this.useSquelchCheckBox.Checked;
+				this._accessibilityAnnouncer.Diag("SILENCE det=" + silentDetector
+					+ " muted=" + ((this._vfo != null && this._vfo.Muted) ? "1" : "0")
+					+ " squelch=" + (squelchOn ? "1" : "0")
+					+ " open=" + ((this._vfo != null && this._vfo.IsSquelchOpen) ? "1" : "0")
+					+ " thr=" + this.SquelchThreshold
+					+ " vol=" + this.AudioGain
+					+ " peak=" + (System.Threading.Volatile.Read(ref this._watchdogLastPeakMicro) / 1000000.0).ToString("0.000000")
+					+ " freq=" + this.Frequency);
+			}
 			switch (state)
 			{
 				case 1:
@@ -190,10 +237,57 @@ namespace SDRSharp
 						this._accessibilityAnnouncer.Announce("音频输出中断，请检查输出设备", false);
 					}
 					break;
+				case 4:
+					if (this.SilentAudioNeedsSpeech())
+					{
+						this._accessibilityAnnouncer.Announce("声音没了，接收还在；" + this.DescribeSilentAudioReason(), false);
+					}
+					break;
 				default:
-					this._accessibilityAnnouncer.Announce("接收已恢复", false);
+					// 从静音里缓过来和从断流里缓过来不是一回事，别混成一句。
+					this._accessibilityAnnouncer.Announce(previousState == 4 ? "声音已恢复" : "接收已恢复", false);
 					break;
 			}
+		}
+
+		/// <summary>
+		/// 这一句要不要念。静噪把弱信号压掉属于正常听感——换到空频点就会这样，
+		/// 每切一个空频点念一句是废话；静音开关被打开、或静噪开着却整块缓冲全是零，这两种才算异常。
+		/// </summary>
+		private bool SilentAudioNeedsSpeech()
+		{
+			if (this._vfo == null)
+			{
+				return false;
+			}
+			if (this._vfo.Muted)
+			{
+				return true;
+			}
+			if (this.useSquelchCheckBox != null && this.useSquelchCheckBox.Checked && !this._vfo.IsSquelchOpen)
+			{
+				return false;
+			}
+			return true;
+		}
+
+		/// <summary>把当时能压住声音的开关拼成一句，让用户不用猜。</summary>
+		private string DescribeSilentAudioReason()
+		{
+			if (this._vfo != null && this._vfo.Muted)
+			{
+				return "静音开着，按 Ctrl 加 Shift 加 M 取消静音";
+			}
+			string text = "音量 " + this.AudioGain;
+			if (this.useSquelchCheckBox != null && this.useSquelchCheckBox.Checked)
+			{
+				text += "，静噪开着，阈值 " + this.SquelchThreshold;
+			}
+			else
+			{
+				text += "，静噪关着";
+			}
+			return text;
 		}
 
 		/// <summary>

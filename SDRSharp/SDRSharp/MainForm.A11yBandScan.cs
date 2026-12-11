@@ -699,7 +699,7 @@ namespace SDRSharp
 			if (!this._sweepActive && (this._scanTileIndex % 4) == 0
 				&& (this._scanTileCount - this._scanTileIndex) >= 2)
 			{
-				this._accessibilityAnnouncer.Announce("扫到第 " + this._scanTileIndex + " 片，共 " + this._scanTileCount + " 片", false);
+				this._accessibilityAnnouncer.Announce("第 " + this._scanTileIndex + " 片，共 " + this._scanTileCount + " 片", false);
 			}
 			if (!this.MoveScanToCurrentTile())
 			{

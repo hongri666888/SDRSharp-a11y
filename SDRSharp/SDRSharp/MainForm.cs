@@ -8533,6 +8533,12 @@ namespace SDRSharp
 			{
 				text = text + "，" + startupPpmText;
 			}
+			// 静音状态会写进配置、下次启动原样恢复。开着静音启动时用户只听到「已开始接收」、
+			// 一点声音没有，最容易当成程序坏了；这一句必须当场说出来，别让人去按 F2 才知道。
+			if (this._vfo != null && this._vfo.Muted)
+			{
+				text += "，注意静音开着，按 Ctrl 加 Shift 加 M 取消";
+			}
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
 
@@ -8735,6 +8741,26 @@ namespace SDRSharp
 				this._fftStream.Write(iqBuffer, length);
 			}
 			this._vfo.ProcessBuffer(iqBuffer, audioBuffer, length);
+			// 块数只能证明「音频链路在跑」，证明不了「发出来的是声音」：静噪把样本乘成 1E-15、
+			// 音量归零、AGC 衰减到底，块数一样在涨，读屏用户却突然什么都听不见。
+			// 这里顺手取一块里的峰值，交给看门狗判「有数据但没声音」。
+			float peak = 0f;
+			for (int i = 0; i < length; i++)
+			{
+				float sample = audioBuffer[i];
+				if (sample < 0f)
+				{
+					sample = -sample;
+				}
+				if (sample > peak)
+				{
+					peak = sample;
+				}
+			}
+			// 峰值也留一份（微单位整数），静音判定触发时随日志打出来，
+			// 好一眼分清是「静噪真把样本压成零」还是「底噪本来就在门限之上」。
+			System.Threading.Interlocked.Exchange(ref this._watchdogLastPeakMicro, peak >= 0.000001f ? (int)(peak * 1000000f) : 0);
+			System.Threading.Interlocked.Exchange(ref this._watchdogAudioAudible, peak >= MainForm.WatchdogAudiblePeak ? 1 : 0);
 		}
 
 		private unsafe void ProcessFFT(object parameter)

@@ -413,7 +413,8 @@ namespace SDRSharp
 				this._tourRound++;
 				this._tourIndex = 0;
 				// 循环时安静得让人以为程序卡了，换轮要报一句，和扫描每轮报进度同一个道理。
-				string roundBanner = "第 " + this._tourRound + " 轮，共 " + this._tourFrequencies.Length + " 个";
+				// 总数在第一次停台时已经报过，换轮只报轮次。
+				string roundBanner = "第 " + this._tourRound + " 轮";
 				if (silent)
 				{
 					// 这一轮最后一个台也没了：两句是同一个瞬间的事，分开播后一条必然打断前一条
@@ -792,13 +793,21 @@ namespace SDRSharp
 		{
 			int count = this._tourFrequencies.Length;
 			StringBuilder stringBuilder = new StringBuilder();
-			stringBuilder.Append("发现 ").Append(count).Append(" 个信号，每个停 ").Append(TourStaySeconds).Append(" 秒，一共 ");
+			stringBuilder.Append("发现 ").Append(count).Append(" 个信号");
+			// 「每个停几秒」是固定值，第一次说清就够；每次都念一遍等于每次都多占一秒耳朵。
+			string stayText = this.OnceHint("tour-stay", "，每个停 " + TourStaySeconds + " 秒");
+			if (stayText != null)
+			{
+				stringBuilder.Append(stayText);
+			}
+			stringBuilder.Append("，一共 ");
 			stringBuilder.Append(MainForm.DescribeTourElapsed(count * (TourStaySeconds + TourAnnounceSeconds)));
 			if (this._tourLoop)
 			{
 				stringBuilder.Append("，循环巡听");
 			}
-			stringBuilder.Append("。空格跳到下一个，左方向键回上一个，Escape 停止");
+			// 三个键的说明同样只念一次：反复巡听的人早记住了，每遍都念等于每遍都把第一个台盖掉两秒。
+			stringBuilder.Append(this.OnceHint("tour-keys", "。空格跳到下一个，左方向键回上一个，Escape 停止"));
 			return stringBuilder.ToString();
 		}
 
@@ -806,7 +815,15 @@ namespace SDRSharp
 		private string BuildTourStopText(bool holdForOneMoreRound = false, float previousLevel = float.NaN)
 		{
 			StringBuilder stringBuilder = new StringBuilder();
-			stringBuilder.Append("第 ").Append(this._tourIndex + 1).Append(" 个，共 ").Append(this._tourFrequencies.Length).Append(" 个，");
+			stringBuilder.Append("第 ").Append(this._tourIndex + 1).Append(" 个");
+			// 总数第一次说一遍就够。二十个台的波段，每停一次都念「共 20 个」等于多念二十遍。
+			// key 带上数量：换个台数不同的波段，总数要重新说一遍，不然「第 5 个」没头没尾。
+			string totalText = this.OnceHint("tour-total-" + this._tourFrequencies.Length, "，共 " + this._tourFrequencies.Length + " 个");
+			if (totalText != null)
+			{
+				stringBuilder.Append(totalText);
+			}
+			stringBuilder.Append('，');
 			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequency(this._tourFrequencies[this._tourIndex]));
 			float level = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
 			if (!float.IsNaN(level))
@@ -816,7 +833,9 @@ namespace SDRSharp
 				if (!holdForOneMoreRound)
 				{
 					string verdict = this.DescribeDeltaLevel(level);
-					if (verdict != null)
+					// 「信号」和紧接着的「高出底噪 15 分贝」说的是同一件事，二选一就够；
+					// 「强信号」「底噪」才是额外信息，留着。
+					if (verdict != null && verdict != "信号")
 					{
 						stringBuilder.Append('，').Append(verdict);
 					}
