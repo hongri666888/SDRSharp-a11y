@@ -8744,8 +8744,21 @@ namespace SDRSharp
 			// 块数只能证明「音频链路在跑」，证明不了「发出来的是声音」：静噪把样本乘成 1E-15、
 			// 音量归零、AGC 衰减到底，块数一样在涨，读屏用户却突然什么都听不见。
 			// 这里顺手取一块里的峰值，交给看门狗判「有数据但没声音」。
+			// 长度必须是「音频缓冲真正有多大」，不是 length —— length 是 IQ 输入样本数，
+			// 而音频缓冲只有 length / 2^decimation * 2 个 float（StreamControl.cs:510 用的就是这个式子，
+			// 同设备直通时是 length * 2，见 :450）。照 length 遍历会越过缓冲读到堆上别的对象，
+			// 那些浮点位模式几乎必然大于门限，峰值就永远是「有声音」，
+			// 「有数据但没声音」这条判据从头到尾都判不出来（1.8.41–1.8.43 一直如此）。
+			int decimation = (this._streamControl != null)
+				? (1 << this._streamControl.DecimationStageCount)
+				: 1;
+			int audioLength = (length / decimation) * 2;
+			if (audioLength <= 0 || audioLength > length * 2)
+			{
+				audioLength = length * 2;
+			}
 			float peak = 0f;
-			for (int i = 0; i < length; i++)
+			for (int i = 0; i < audioLength; i++)
 			{
 				float sample = audioBuffer[i];
 				if (sample < 0f)
