@@ -399,7 +399,7 @@ namespace SDRSharp
 				if (silent)
 				{
 					this.AnnounceTourText("已消失，跳过");
-					// 念完这句再复核下一台，不然三百多毫秒就被「第几个」盖过去。
+					// 念完这句再复核下一台，不然三百多毫秒就被下一句盖过去。
 					this.BeginTourStop(action, TourConfirmMs + TourSkipAnnounceMs);
 				}
 				else
@@ -476,7 +476,7 @@ namespace SDRSharp
 				int speechState = ZdsrSpeech.GetState();
 				bool stillSpeaking = (speechState == 3)
 					|| (speechState < 0 && DateTime.Now < this._tourSpeakUntil);
-				if (stillSpeaking && this._tourConfirmDefers < 80)
+				if (stillSpeaking && this._tourConfirmDefers < 80 && DateTime.Now < this._tourSpeakUntil.AddMilliseconds(1000)) // 乙-1：开场估时过一秒仍报在念视为滞后，直接确认首台
 				{
 					this._tourConfirmDefers++;
 					this._tourConfirmAt = DateTime.Now.AddMilliseconds(250);
@@ -811,49 +811,41 @@ namespace SDRSharp
 			return stringBuilder.ToString();
 		}
 
-		/// <summary>停下时说这一句：第几个、共几个、频率、判语与分贝。</summary>
+		/// <summary>停下时说这一句：共几个（仅第一遍）、频率、判语；宽限轮只念现在与刚才两个数，不念第几个。</summary>
 		private string BuildTourStopText(bool holdForOneMoreRound = false, float previousLevel = float.NaN)
 		{
 			StringBuilder stringBuilder = new StringBuilder();
-			stringBuilder.Append("第 ").Append(this._tourIndex + 1).Append(" 个");
 			// 总数第一次说一遍就够。二十个台的波段，每停一次都念「共 20 个」等于多念二十遍。
-			// key 带上数量：换个台数不同的波段，总数要重新说一遍，不然「第 5 个」没头没尾。
-			string totalText = this.OnceHint("tour-total-" + this._tourFrequencies.Length, "，共 " + this._tourFrequencies.Length + " 个");
+			// key 带上数量：换个台数不同的波段，总数要重新说一遍。
+			string totalText = this.OnceHint("tour-total-" + this._tourFrequencies.Length, "共 " + this._tourFrequencies.Length + " 个");
 			if (totalText != null)
 			{
 				stringBuilder.Append(totalText);
 			}
-			stringBuilder.Append('，');
+			if (stringBuilder.Length > 0)
+			{
+				stringBuilder.Append('，');
+			}
 			stringBuilder.Append(this._accessibilityAnnouncer.FormatFrequency(this._tourFrequencies[this._tourIndex]));
 			float level = (this._tourIndex < this._tourLevels.Length) ? this._tourLevels[this._tourIndex] : float.NaN;
 			if (!float.IsNaN(level))
 			{
-				// 宽限那一轮不念判语：level 低于门槛时 DescribeDeltaLevel 必然返回「底噪」，
-				// 紧接着又说「留一轮再确认」，等于先定罪再求情。这一轮本来就没定论。
 				if (!holdForOneMoreRound)
 				{
+					// 停台本身就是在说「有信号」，再念「高出底噪 X 分贝」跟判语重复；
+					// 只留分级判语（强信号/底噪），精确分贝要查时按 F2。
 					string verdict = this.DescribeDeltaLevel(level);
-					// 「信号」和紧接着的「高出底噪 15 分贝」说的是同一件事，二选一就够；
-					// 「强信号」「底噪」才是额外信息，留着。
 					if (verdict != null && verdict != "信号")
 					{
 						stringBuilder.Append('，').Append(verdict);
 					}
 				}
-				// 这个 level 就是「高出底噪多少」，直接说清楚，免得跟 F2 的绝对读数搞混。
-				if (level > 0f)
-				{
-					stringBuilder.Append('，').Append("高出底噪 ").Append(MainForm.FormatDecibels(level));
-				}
 				else
 				{
-					stringBuilder.Append('，').Append(MainForm.FormatDecibels(level));
+					// 宽限轮只摆读数：现在多弱、刚才多强，两个数一对比就分得出衰落还是噪声。
+					stringBuilder.Append('，').Append("现在 ").Append(MainForm.FormatDecibels(level));
 				}
 			}
-			// 宽限那一轮只报读数、不给结论：现在多弱、刚才多强，两个数摆在一起，
-			// 衰落还是噪声自己就听得出来。原来末尾还有一句「留一轮再确认」，
-			// 2026-11-29 实测整句 45 个字要念 3.9 秒，用户 0.5 秒就按了空格跳过——
-			// 后半句根本没人等到，留着只增加字数。
 			if (holdForOneMoreRound && !float.IsNaN(previousLevel))
 			{
 				stringBuilder.Append("，刚才 ").Append(MainForm.FormatDecibels(previousLevel));

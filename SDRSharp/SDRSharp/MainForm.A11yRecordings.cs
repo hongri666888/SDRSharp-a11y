@@ -60,7 +60,7 @@ namespace SDRSharp
 				return;
 			}
 			// 四个读屏区抢同一批方向键，进入一个必须退出其余四个。
-			// 用不播报的重载：紧接着就播“录音列表，共几个”，不能先念一句“已退出频谱区”。
+			// 用不播报的重载：紧接着就播“录音列表，共几个”，不能先念一句“已退出”。
 			if (this._spectrumReaderActive)
 			{
 				this.ExitSpectrumReader(false);
@@ -114,7 +114,7 @@ namespace SDRSharp
 			}
 			if (announce)
 			{
-				this._accessibilityAnnouncer.Announce("已退出录音列表", false);
+				this._accessibilityAnnouncer.Announce("已退出", false);
 			}
 		}
 

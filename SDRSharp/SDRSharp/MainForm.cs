@@ -4602,6 +4602,7 @@ namespace SDRSharp
 			{
 				// 先把离开波段的参数存回它自己，再改归属，最后让它把频率拉进自己的范围。
 				this.SaveCurrentBandState();
+				this.SnapshotCurrentBandFrontendState();
 				this._activeBandIndex = homeBandIndex;
 				this.SetFrequency(this.Frequency, false);
 				// 借用波段跳转的同一套机制：让下游一律读写目标波段的格子，
@@ -4638,6 +4639,7 @@ namespace SDRSharp
 				this._bandStateApplicationIndex = -1;
 				this._bandStateApplicationState = null;
 				this.RestoreBandVolumeForActiveBand();
+				this.RestoreBandFrontendStateForActiveBand();
 			}
 			if (this._activeBandIndex >= 0 && this._activeBandIndex < MainForm._bandPresets.Length)
 			{
@@ -4701,8 +4703,10 @@ namespace SDRSharp
 				// 频率跨过波段边界：先把离开的波段自己的参数存回它自己的格子，再改归属。
 				// 否则这些参数会悬空，下一次按模式键被当成新波段的参数写进去。
 				this.SaveCurrentBandState();
+				this.SnapshotCurrentBandFrontendState();
 				this._activeBandIndex = index;
 				this.RestoreBandVolumeForActiveBand();
+				this.RestoreBandFrontendStateForActiveBand();
 				return true;
 			}
 			return false;
@@ -5151,6 +5155,7 @@ namespace SDRSharp
 			MainForm.BandPreset band = MainForm._bandPresets[index];
 			// 离开当前波段前只保存这个波段自己的参数；这些值不写入按解调模式共享的表。
 			this.SaveCurrentBandState();
+			this.SnapshotCurrentBandFrontendState();
 			MainForm.BandRuntimeState runtimeState = this.GetOrCreateBandRuntimeState(index);
 			int bandVersion = ++this._bandTransitionVersion;
 			int bandwidthVersion = ++this._modeBandwidthVersion;
@@ -5236,6 +5241,7 @@ namespace SDRSharp
 			}
 
 			this.SetFrequency(band.MinimumFrequency, false);
+			this.RestoreBandFrontendStateForActiveBand();
 			long actualFrequency = this.Frequency;
 			// 和快捷键切模式共用同一份文本：波段名，频率，模式，带宽，关键参数。
 			// 参数刚刚由 SetModeState(targetState) 整份应用过，念的就是生效的那一份。
@@ -6575,6 +6581,7 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("射频增益未调整，" + failureReason, false);
 				return;
 			}
+			this.SnapshotCurrentBandFrontendState();
 			string gainText = (gainTenthsDb / 10.0).ToString("0.#", CultureInfo.InvariantCulture).Replace(".", "点");
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
@@ -6641,7 +6648,7 @@ namespace SDRSharp
 			this._spectrumReaderActive = false;
 			if (announce)
 			{
-				this._accessibilityAnnouncer.Announce("已退出频谱区", false);
+				this._accessibilityAnnouncer.Announce("已退出", false);
 			}
 		}
 
@@ -6739,7 +6746,7 @@ namespace SDRSharp
 			this._waterfallFrameIndex = 0;
 			if (announce)
 			{
-				this._accessibilityAnnouncer.Announce("已退出瀑布区", false);
+				this._accessibilityAnnouncer.Announce("已退出", false);
 			}
 		}
 
@@ -7057,17 +7064,11 @@ namespace SDRSharp
 			if (!float.IsNaN(level))
 			{
 				string verdict = this.DescribeLevel(level);
-				if (verdict != null)
+				// 判语与分贝交给共用拼法：只说一个相对量，别在这里再拼一遍「读数」。
+				string reading = MainForm.DescribeLevelReading(verdict, level, this.spectrumAnalyzer.GetNoiseFloorInDb(), false);
+				if (!string.IsNullOrEmpty(reading))
 				{
-					text += "，" + verdict;
-				}
-				// 这里是绝对读数。不点明「读数」，人会拿它跟巡听念的「高出底噪 12 分贝」
-				// 直接比，两个数根本不是一个基准。方向键逛频谱是最常用的操作，最容易撞上。
-				text += "，读数 " + MainForm.FormatDecibels(level);
-				float cursorNoise = this.spectrumAnalyzer.GetNoiseFloorInDb();
-				if (!float.IsNaN(cursorNoise) && level - cursorNoise > 0f)
-				{
-					text += "，高出底噪 " + MainForm.FormatDecibels(level - cursorNoise);
+					text += "，" + reading;
 				}
 			}
 			if (delayMs > 0)
@@ -7144,16 +7145,7 @@ namespace SDRSharp
 			{
 				return null;
 			}
-			float difference = levelDb - noiseDb;
-			if (difference >= MainForm.StrongSignalDb)
-			{
-				return "强信号";
-			}
-			if (difference >= MainForm.WeakSignalDb)
-			{
-				return "信号";
-			}
-			return "底噪";
+			return this.DescribeDeltaLevel(levelDb - noiseDb);
 		}
 
 		/// <summary>
@@ -7169,13 +7161,57 @@ namespace SDRSharp
 			}
 			if (deltaDb >= MainForm.StrongSignalDb)
 			{
-				return "强信号";
+				return MainForm.SignalMeterStrongVerdict;
 			}
 			if (deltaDb >= MainForm.WeakSignalDb)
 			{
-				return "信号";
+				return MainForm.SignalMeterPlainVerdict;
 			}
-			return "底噪";
+			return MainForm.SignalMeterQuietVerdict;
+		}
+
+		/// <summary>
+		/// 判语加一个分贝数。四处共用：频谱光标、F2 状态、信号监视、信号列表。
+		/// 之前每处各自拼成「信号，读数 12 分贝，高出底噪 15 分贝」——判语和两个数说的是同一件事，
+		/// 听众既分不清哪个是哪个，也不知道「读数」是绝对 dBFS、会随增益漂移、跨设备不可比。
+		/// 现在只留一条信息链：「底噪」说完结论就走（差值只是噪声涨落）；
+		/// 「信号」这个判语省掉（既然在念分贝就说明有信号），「强信号」留着，那是分级；
+		/// 分贝只念「高出底噪」，底噪值不可用时才退回「读数」。
+		/// keepPlainVerdict 供「出现信号」这类转折句用：那里「信号」是谓语，省了句子就不完整。
+		/// includeDecibels 供信号监视这种自动播报关掉分贝：数值交给 F2 现查，自动播报只报判语与转折。
+		/// </summary>
+		private static string DescribeLevelReading(string verdict, float levelDb, float noiseDb, bool keepPlainVerdict, bool includeDecibels = true)
+		{
+			if (verdict == MainForm.SignalMeterQuietVerdict)
+			{
+				return verdict;
+			}
+			StringBuilder stringBuilder = new StringBuilder();
+			if (verdict != null && (keepPlainVerdict || verdict != MainForm.SignalMeterPlainVerdict || !includeDecibels))
+			{
+				stringBuilder.Append(verdict);
+			}
+			if (includeDecibels)
+			{
+				string decibels = null;
+				if (!float.IsNaN(noiseDb) && levelDb - noiseDb > 0f)
+				{
+					decibels = "高出底噪 " + MainForm.FormatDecibels(levelDb - noiseDb);
+				}
+				else if (!float.IsNaN(levelDb))
+				{
+					decibels = "读数 " + MainForm.FormatDecibels(levelDb);
+				}
+				if (decibels != null)
+				{
+					if (stringBuilder.Length > 0)
+					{
+						stringBuilder.Append('，');
+					}
+					stringBuilder.Append(decibels);
+				}
+			}
+			return stringBuilder.ToString();
 		}
 
 		/// <summary>
@@ -7541,15 +7577,9 @@ namespace SDRSharp
 			{
 				return "读数无效";
 			}
-			// 分贝要说清是哪一个：这里是绝对读数，不是「高出底噪多少」。
-			// 巡听念的「信号，15 分贝」是后者，两个数直接对比会得出完全错误的结论。
-			string text = verdict + "，读数 " + MainForm.FormatDecibels(level);
-			float noiseFloor = this.spectrumAnalyzer.GetNoiseFloorInDb();
-			if (!float.IsNaN(noiseFloor) && level - noiseFloor > 0f)
-			{
-				text += "，高出底噪 " + MainForm.FormatDecibels(level - noiseFloor);
-			}
-			return text;
+			// 判语与分贝的统一拼法在 DescribeLevelReading：只念一个「高出底噪」，
+			// 不再把绝对读数和相对量并排念出去。
+			return MainForm.DescribeLevelReading(verdict, level, this.spectrumAnalyzer.GetNoiseFloorInDb(), false);
 		}
 
 		private double GetInputSampleRateForStatus()
@@ -8046,6 +8076,7 @@ namespace SDRSharp
 			this.LoadBandRuntimeStates();
 			this.LoadFavoriteStations();
 			this.LoadBandVolumes();
+			this.LoadBandFrontendStates();
 			ThreadPool.QueueUserWorkItem(this.TuneThreadProc);
 			string stringSetting = Utils.GetStringSetting("stepSizes", "1 Hz,10 Hz,100 Hz,500 Hz,1 kHz,2.5 kHz,5 kHz,6.25 kHz,7.5 kHz,8.33 kHz,9 kHz,10 kHz,12.5 kHz,15 kHz,20 kHz,25 kHz,30 kHz,50 kHz,100 kHz,150 kHz,200 kHz,250 kHz,300 kHz,350 kHz,400 kHz,450 kHz,500 kHz");
 			string[] configuredSteps = stringSetting.Split(',');
@@ -8613,6 +8644,9 @@ namespace SDRSharp
 			}
 			this._streamControl.Stop();
 			this._fftEvent.Set();
+			// 关设备前先收一次前端状态：在设备面板改过 AGC/增益、又没换波段就退出，
+			// 这次快照把它记进当前波段，不丢。
+			this.SnapshotCurrentBandFrontendState();
 			if (this._frontendController != null)
 			{
 				this._frontendController.Close();
@@ -8634,6 +8668,7 @@ namespace SDRSharp
 			this.SaveBandRuntimeStates();
 			this.SaveFavoriteStations();
 			this.SaveBandVolumes();
+			this.SaveBandFrontendStates();
 			Utils.SaveSetting("spectrumAnalyzer.attack", (float)this.sAttackTrackBar.Value / (float)this.sAttackTrackBar.Maximum);
 			Utils.SaveSetting("spectrumAnalyzer.decay", (float)this.sDecayTrackBar.Value / (float)this.sDecayTrackBar.Maximum);
 			Utils.SaveSetting("waterfall.Attack", (float)this.wAttackTrackBar.Value / (float)this.wAttackTrackBar.Maximum);
@@ -11301,6 +11336,7 @@ namespace SDRSharp
 			// 退出时 audioGain 存的是退出那个波段的值，
 			// 与启动后所在波段不一定相同。
 			this.RestoreBandVolumeForActiveBand();
+			this.RestoreBandFrontendStateForActiveBand();
 			this.NotifyPropertyChanged("StartRadio");
 		}
 

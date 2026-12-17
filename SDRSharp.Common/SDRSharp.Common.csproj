@@ -48,6 +48,7 @@
     <Compile Include="SDRSharp.Common\ByteSamplesEventArgs.cs" />
     <Compile Include="SDRSharp.Common\ComplexSamplesEventArgs.cs" />
     <Compile Include="SDRSharp.Common\IFFTSource.cs" />
+    <Compile Include="SDRSharp.Common\IFrontendGainAbsoluteControl.cs" />
     <Compile Include="SDRSharp.Common\IFrontendGainControl.cs" />
     <Compile Include="SDRSharp.Common\ISharpControl.cs" />
     <Compile Include="SDRSharp.Common\ISharpPlugin.cs" />

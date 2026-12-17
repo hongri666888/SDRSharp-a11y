@@ -22,6 +22,9 @@ namespace SDRSharp
 		/// <summary>静音持续多久才报。太短会和「换台瞬间静噪关一下」混在一起。</summary>
 		private const int WatchdogSilentMs = 2500;
 
+		/// <summary>「声音已恢复」需要持续有声这么久才报，防底噪偶尔越过门限被误判成恢复。</summary>
+		private const int WatchdogRecoverMs = 1000;
+
 		private IqLivenessTap _iqLivenessTap;
 		private long _watchdogIqBlocks;
 		private long _watchdogAudioBuffers;
@@ -33,6 +36,9 @@ namespace SDRSharp
 		private bool _watchdogPlaying;
 		private int _watchdogAudioAudible;
 		private int _watchdogAudibleSince;
+		private int _watchdogSilentSince;
+		private bool _watchdogSilentState;
+		private bool _watchdogEverAudible;
 		private int _watchdogLastPeakMicro;
 		private double _watchdogSampleRate;
 
@@ -100,6 +106,8 @@ namespace SDRSharp
 			{
 				this._watchdogPlaying = false;
 				this._watchdogState = 0;
+				this._watchdogSilentState = false;
+				this._watchdogEverAudible = false;
 				return;
 			}
 
@@ -116,6 +124,9 @@ namespace SDRSharp
 				this._watchdogIqIdleSince = now;
 				this._watchdogAudioIdleSince = now;
 				this._watchdogAudibleSince = now;
+				this._watchdogSilentSince = now;
+				this._watchdogSilentState = false;
+				this._watchdogEverAudible = false;
 				this._watchdogState = 0;
 			}
 
@@ -136,19 +147,38 @@ namespace SDRSharp
 			if (audible != 0)
 			{
 				this._watchdogAudibleSince = now;
+				this._watchdogEverAudible = true;
+			}
+			else
+			{
+				this._watchdogSilentSince = now;
 			}
 			// 扫描和巡听期间声音本来就被静音，那是设计如此，不能当故障报。
 			bool scanning = this._scanActive || this._tourListening;
 			if (scanning)
 			{
 				this._watchdogAudibleSince = now;
+				this._watchdogSilentSince = now;
+				this._watchdogSilentState = false;
 			}
 			int previousState = this._watchdogState;
 			int state;
 			bool iqIdle = unchecked(now - this._watchdogIqIdleSince) >= MainForm.WatchdogIdleMs;
 			bool audioIdle = unchecked(now - this._watchdogAudioIdleSince) >= MainForm.WatchdogIdleMs;
-			bool audioSilent = !scanning && audible == 0
-				&& unchecked(now - this._watchdogAudibleSince) >= MainForm.WatchdogSilentMs;
+			// 进出都做迟滞：进「声音没了」要连续静音 SilentMs，出要连续有声 RecoverMs。
+			// 起流后从没出过声（设备暖机中）且没开静音就不报；用户主动开静音照常报。
+			bool muted = this._vfo != null && this._vfo.Muted;
+			if (!scanning && (this._watchdogEverAudible || muted) && !this._watchdogSilentState
+				&& unchecked(now - this._watchdogAudibleSince) >= MainForm.WatchdogSilentMs)
+			{
+				this._watchdogSilentState = true;
+			}
+			else if (!scanning && this._watchdogSilentState
+				&& unchecked(now - this._watchdogSilentSince) >= MainForm.WatchdogRecoverMs)
+			{
+				this._watchdogSilentState = false;
+			}
+			bool audioSilent = !scanning && this._watchdogSilentState;
 			if (iqIdle && audioIdle)
 			{
 				state = 1;

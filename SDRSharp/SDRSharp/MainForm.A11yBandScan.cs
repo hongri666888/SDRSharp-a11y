@@ -1238,8 +1238,9 @@ namespace SDRSharp
 				stringBuilder.Append("。").Append(saturation);
 			}
 			// 扫完就落在列表里，此刻最该知道怎么浏览。与主动打开列表共用同一条一次性提示，
-			// 谁先到谁播。R、L、导出三项一律交给 F1 的完整键位表，这里不再重复一遍。
-			string hint = this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，F1 听快捷键，Escape 退出");
+			// 谁先到谁播。Home / End、R、L、导出一律交给裸 F1（MainForm.cs:7828 已念全），
+			// 这句只留三件必做的事——原来带键位表是 40 字，一句就占掉十来秒。
+			string hint = this.OnceHint("signal-list", "。上下键浏览，空格调到此处，Escape 退出");
 			stringBuilder.Append(hint ?? "。上下键浏览，空格调到此处，Escape 退出");
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 			this.ClearSweepState();

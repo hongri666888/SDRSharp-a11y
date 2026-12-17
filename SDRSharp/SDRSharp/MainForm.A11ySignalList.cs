@@ -144,10 +144,13 @@ namespace SDRSharp
 				stringBuilder.Append("，最强的是 ").Append(this.DescribeSignalListEntry(0));
 			}
 			// 空列表不消耗那条一次性提示：提示要留给真扫到东西的那一次。
-			// 长版只讲浏览和 F1，R / L / 导出由 F1 的完整键位表负责，不在这里重复。
+			// 只讲「上下键浏览、空格调到这里、Escape 退出」这三件必做的事：
+			// Home 和 End 到两端、R 重扫、L 排序、导出，裸 F1 那条（MainForm.cs:7828）
+			// 已经把信号列表的键位念全了。开场原来带这些一共 40 字、实测念 9.6 秒，
+			// 而用户在 1.8 秒处就按空格走了——后 60 字一个字都没进耳朵。
 			if (this._signalListFrequencies.Length > 0)
 			{
-				stringBuilder.Append(this.OnceHint("signal-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，F1 听快捷键，Escape 退出"));
+				stringBuilder.Append(this.OnceHint("signal-list", "。上下键浏览，空格调到此处，Escape 退出"));
 			}
 			else
 			{
@@ -390,36 +393,25 @@ namespace SDRSharp
 			float level = (index < this._signalListLevels.Length) ? this._signalListLevels[index] : float.NaN;
 			if (!float.IsNaN(level))
 			{
-				// 扫描来源存的是「高于底噪多少」，每条自带基准，不能再减一次底噪；
-				// 实时快照来源存的仍是绝对读数，得减快照里那份底噪。两者不能混用同一个函数。
-				string verdict = (this._signalListSource == MainForm.SignalListSource.Scan)
+				// 扫描来源存的是「高于底噪多少」，基准就是 0，所以底噪参数传 0；
+				// 实时快照来源存的仍是绝对读数，得减快照里那份底噪。两者不能混用同一个基准。
+				// 判语与分贝统一交给 DescribeLevelReading，这里不再各拼一份。
+				bool fromScan = (this._signalListSource == MainForm.SignalListSource.Scan);
+				float noiseDb = fromScan ? 0f : this._signalListNoiseDb;
+				string verdict = fromScan
 					? this.DescribeDeltaLevel(level)
-					: this.DescribeSignalListLevel(level, this._signalListNoiseDb);
-				if (verdict != null)
+					: this.DescribeSignalListLevel(level, noiseDb);
+				string reading = MainForm.DescribeLevelReading(verdict, level, noiseDb, false);
+				if (!string.IsNullOrEmpty(reading))
 				{
-					stringBuilder.Append('，').Append(verdict);
-				}
-				// 这个列表混着两种来源，分贝的含义也不同：
-				// 扫描来源存的就是「高出底噪多少」，实时快照来源存的是绝对读数。
-				// 不标出来，同一句话在两份列表里指两件事。
-				if (this._signalListSource == MainForm.SignalListSource.Scan)
-				{
-					stringBuilder.Append('，').Append("高出底噪 ").Append(MainForm.FormatDecibels(level));
-				}
-				else
-				{
-					stringBuilder.Append('，').Append("读数 ").Append(MainForm.FormatDecibels(level));
-					if (!float.IsNaN(this._signalListNoiseDb) && level - this._signalListNoiseDb > 0f)
-					{
-						stringBuilder.Append('，').Append("高出底噪 ").Append(MainForm.FormatDecibels(level - this._signalListNoiseDb));
-					}
+					stringBuilder.Append('，').Append(reading);
 				}
 			}
 			return stringBuilder.ToString();
 		}
 
 		/// <summary>
-		/// 与 DescribeLevel 同一套分级判据，区别只在底噪也用快照值：
+		/// 与 DescribeDeltaLevel 同一套分级判据，区别只在底噪也用快照值：
 		/// DescribeLevel 内部实时读底噪，会让同一条目前后念出不同分级。
 		/// </summary>
 		private string DescribeSignalListLevel(float levelDb, float noiseDb)
@@ -428,16 +420,7 @@ namespace SDRSharp
 			{
 				return null;
 			}
-			float difference = levelDb - noiseDb;
-			if (difference >= MainForm.StrongSignalDb)
-			{
-				return "强信号";
-			}
-			if (difference >= MainForm.WeakSignalDb)
-			{
-				return "信号";
-			}
-			return "底噪";
+			return this.DescribeDeltaLevel(levelDb - noiseDb);
 		}
 
 		private string BuildSignalListCursorText()
@@ -660,7 +643,7 @@ namespace SDRSharp
 			if (announce)
 			{
 				// 只给主动退出（Escape）的那条路念：被 F5／F10 顶掉时念了会和下一句挤在一起。
-				this._accessibilityAnnouncer.Announce("已退出信号列表，结果还在，Ctrl 加 Shift 加 E 可以导出", false);
+				this._accessibilityAnnouncer.Announce("已退出", false);
 			}
 		}
 	}

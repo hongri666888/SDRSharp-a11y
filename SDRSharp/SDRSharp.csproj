@@ -125,6 +125,7 @@
     <Compile Include="SDRSharp\MainForm.A11yDevices.cs" />
     <Compile Include="SDRSharp\MainForm.A11yVolume.cs" />
     <Compile Include="SDRSharp\MainForm.A11yAgc.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yFrontendGain.cs" />
     <Compile Include="SDRSharp\MainForm.A11ySignalMeter.cs" />
     <Compile Include="SDRSharp\MainForm.A11yExport.cs" />
     <Compile Include="SDRSharp\MainForm.A11yRecorder.cs" />

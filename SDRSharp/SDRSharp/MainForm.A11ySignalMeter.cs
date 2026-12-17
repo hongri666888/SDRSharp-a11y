@@ -36,6 +36,16 @@ namespace SDRSharp
 		/// <summary>DescribeLevel 在「没有信号」时返回的那一个词，判定与 F2 同源。</summary>
 		private const string SignalMeterQuietVerdict = "底噪";
 
+		/// <summary>
+		/// DescribeLevel 在「有信号但不算强」时返回的那一个词。
+		/// 它和紧跟其后的分贝说的是同一件事，念出来只是多占一秒；
+		/// 与巡听那边（MainForm.A11yTour.cs:838 的 verdict != "信号"）同一个口径。
+		/// </summary>
+		private const string SignalMeterPlainVerdict = "信号";
+
+		/// <summary>分级判语里「信号够强」的那一个词，与 DescribeLevel / DescribeDeltaLevel 同源。</summary>
+		private const string SignalMeterStrongVerdict = "强信号";
+
 		private void ToggleSignalMeterForKeyboard()
 		{
 			// 守听是信号监视的超集：同一套判语，外加自动录音。
@@ -76,7 +86,7 @@ namespace SDRSharp
 			// 开场就把「有没有台」讲清楚：停在空频率上还要听一串强度数字是最没用的信息。
 			if (verdict == MainForm.SignalMeterQuietVerdict)
 			{
-				this._accessibilityAnnouncer.Announce("当前是底噪，" + MainForm.FormatDecibels(level) + "，这一格没有信号。开始监视，出现信号时播报", false);
+				this._accessibilityAnnouncer.Announce("当前是底噪，这一格没有信号。开始监视，出现信号时播报", false);
 				return;
 			}
 			this._accessibilityAnnouncer.Announce(this.BuildSignalMeterText(level, verdict, false) + "。开始监视，强度变化时播报", false);
@@ -169,32 +179,20 @@ namespace SDRSharp
 
 		/// <summary>
 		/// 判级词与 F2 / F6 同源（DescribeLevel），所以同一时刻从哪个入口问都是同一个说法。
-		/// 「比底噪高」只在真有信号时才念——没有信号时算出来的差值是负数，
-		/// 念「比底噪高 负1 分贝」等于说了一段自相矛盾的话。
+		/// 自动播报只报判语与转折，不念分贝数值：精确数值交给 F2 现查。
 		/// </summary>
 		private string BuildSignalMeterText(float level, string verdict, bool turned)
 		{
 			if (verdict == MainForm.SignalMeterQuietVerdict)
 			{
-				return (turned ? "信号消失，底噪，" : "底噪，") + MainForm.FormatDecibels(level);
+				// 自动播报不念分贝数值：数值交给 F2 现查，这里只报转折与判语。
+				return turned ? "信号消失，底噪" : "底噪";
 			}
-			// 与信号列表、巡听、F2 同一个说法：先说「读数」，后面才是「高出底噪」。
-			string text = (turned ? "出现" : string.Empty) + verdict + "，读数 " + MainForm.FormatDecibels(level);
-			if (this.spectrumAnalyzer == null)
-			{
-				return text;
-			}
-			float noise = this.spectrumAnalyzer.GetNoiseFloorInDb();
-			if (float.IsNaN(noise))
-			{
-				return text;
-			}
-			int over = (int)Math.Round((double)(level - noise));
-			if (over > 0)
-			{
-				text += "，高出底噪 " + over + " 分贝";
-			}
-			return text;
+			// 与信号列表、F2 状态共用同一条拼法，但自动播报关掉分贝（includeDecibels=false）。
+			// 转折句（turned）要保留「信号」二字——那是谓语，省了句子就不完整。
+			float noise = (this.spectrumAnalyzer == null) ? float.NaN : this.spectrumAnalyzer.GetNoiseFloorInDb();
+			return (turned ? "出现" : string.Empty)
+				+ MainForm.DescribeLevelReading(verdict, level, noise, turned, false);
 		}
 
 		/// <summary>
@@ -435,7 +433,7 @@ namespace SDRSharp
 				this.WatchDiag("WATCH fall stop record level=" + MainForm.FormatDbForDiag(level));
 				// 停录这句本身就带"信号消失"，还要报时长和文件位置。
 				// 拆成两句念会变成两条互不相干的短句，听的人还得自己拼。
-				this.StopRecordingAndAnnounce("信号消失，底噪 " + MainForm.FormatDecibels(level));
+				this.StopRecordingAndAnnounce("信号消失，底噪");
 				return;
 			}
 			if (!this._watchSignalPresent && this._watchSignalSamples >= MainForm.WatchConfirmSamples)
