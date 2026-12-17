@@ -203,7 +203,12 @@ namespace SDRSharp
 			if (state != previousState)
 			{
 				this._watchdogState = state;
-				this.ReportWatchdogState(state, previousState, iqBlocks, audioBuffers);
+				// 扫描/巡听接管会静默清掉「声音没了」态，这个 4→0 是接管造成的假恢复，
+				// 不是声音真的回来——否则每次按 F9 / Ctrl+F9 开巡听都会冒一句「声音已恢复」。
+				if (!(scanning && previousState == 4))
+				{
+					this.ReportWatchdogState(state, previousState, iqBlocks, audioBuffers);
+				}
 			}
 
 			this.WatchdogCheckSampleRate();
