@@ -8805,10 +8805,26 @@ namespace SDRSharp
 					peak = sample;
 				}
 			}
+			// 采样点在音量增益上游：SDR# 交给声卡前还会乘 10^(AudioGain/10)（unityGain 关闭时）。
+			// 看门狗判断的是「用户实际听到的」声音，不补这一级，弱信号在增益前只有 1e-5，
+			// 音量开得再大也会被误判成静音（1.8.43 修掉越界读后暴露的次级问题）。
+			float audiblePeak = peak;
+			if (this._streamControl != null && this._streamControl.ScaleOutput)
+			{
+				double gain = Math.Pow(10.0, this._streamControl.AudioGain / 10.0);
+				if (!double.IsNaN(gain) && !double.IsInfinity(gain) && gain > 0.0)
+				{
+					if (gain > 1000000.0)
+					{
+						gain = 1000000.0;
+					}
+					audiblePeak = (float)((double)peak * gain);
+				}
+			}
 			// 峰值也留一份（微单位整数），静音判定触发时随日志打出来，
 			// 好一眼分清是「静噪真把样本压成零」还是「底噪本来就在门限之上」。
-			System.Threading.Interlocked.Exchange(ref this._watchdogLastPeakMicro, peak >= 0.000001f ? (int)(peak * 1000000f) : 0);
-			System.Threading.Interlocked.Exchange(ref this._watchdogAudioAudible, peak >= MainForm.WatchdogAudiblePeak ? 1 : 0);
+			System.Threading.Interlocked.Exchange(ref this._watchdogLastPeakMicro, audiblePeak >= 0.000001f ? (int)(audiblePeak * 1000000f) : 0);
+			System.Threading.Interlocked.Exchange(ref this._watchdogAudioAudible, audiblePeak >= MainForm.WatchdogAudiblePeak ? 1 : 0);
 		}
 
 		private unsafe void ProcessFFT(object parameter)
