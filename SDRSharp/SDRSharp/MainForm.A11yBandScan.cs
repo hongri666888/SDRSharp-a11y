@@ -77,15 +77,23 @@ namespace SDRSharp
 		private bool _scanOriginMuted;
 		/// <summary>预热与轮间停顿期间为假。那两段时间频谱还没稳定，采进去只会污染结果。</summary>
 		private bool _scanSampling;
-		// 片内多帧平均：逐点位累加字节，收片时再除以帧数。
+		// 片内多帧平均：逐点位累加分贝，收片时再除以帧数。
 		// 原来存的是每帧的峰表、最后取最大值——那等于专门把噪声往上挑：
 		// 一屏约一千六百个点位，纯噪声的最高点天然高于中位数八到十分贝，
 		// 正好顶在门槛上。改成平均，噪声按 1/√N 收敛，载波原样留着。
-		/// <summary>片内逐点位累加的字节和。null 表示这片还没采过。</summary>
-		private int[] _scanTileByteSum;
+		// 1.8.51 之前累加的是 0~255 显示字节：字节在高增益波段会顶死在 255，
+		// 航空波段底噪只剩「高出底噪 3.7 分贝」的余量，永远够不到 8 分贝门槛，
+		// 整段扫描恒报零个信号。现在累加的是未夹断的真实电平（dBFS）。
+		/// <summary>片内逐点位累加的电平和（dBFS）。null 表示这片还没采过。</summary>
+		private float[] _scanTileLevelSum;
 		private int _scanTileFrames;
+		/// <summary>某一帧某个点位读数无效时记入的占位电平：远低于任何真实电平，不会冒充峰。</summary>
+		private const float ScanInvalidLevelDb = -300f;
 		private readonly List<long> _scanFoundFrequencies = new List<long>();
 		private readonly List<float> _scanFoundLevels = new List<float>();
+		/// <summary>本次扫描交到结果表手里的峰总数，以及其中顶到显示上限（DisplayOffset）的个数。</summary>
+		private int _scanAcceptedPeakCount;
+		private int _scanCeilingPeakCount;
 
 		// ---- 多轮扫描的交叉验证（投票）------------------------------------------
 		// 片内三帧只隔两百多毫秒，噪声起伏是秒级的，三帧落在同一个抖动相位里，
@@ -231,6 +239,8 @@ namespace SDRSharp
 			this._scanLastAppliedFrequency = this.Frequency;
 			this._scanFoundFrequencies.Clear();
 			this._scanFoundLevels.Clear();
+			this._scanAcceptedPeakCount = 0;
+			this._scanCeilingPeakCount = 0;
 			this.ClearScanVote();
 			this._scanActive = true;
 			// 扫描时中心频率一路跳，不静音就是一连串爆音。
@@ -419,6 +429,8 @@ namespace SDRSharp
 			this._scanLastAppliedFrequency = this.Frequency;
 			this._scanFoundFrequencies.Clear();
 			this._scanFoundLevels.Clear();
+			this._scanAcceptedPeakCount = 0;
+			this._scanCeilingPeakCount = 0;
 			this._scanActive = true;
 			this._sweepActive = true;
 			// 扫描时中心频率一路跳，不静音就是一连串爆音。
@@ -835,53 +847,46 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 收当前片：把片内积累的多帧字节和平均成一条包络，再在这一条上找峰。
+		/// 收当前片：把片内积累的多帧电平和平均成一条包络，再在这一条上找峰。
 		/// 噪声是随机的，平均会把它压下去；载波是恒定的，平均原样留着。
 		/// 八帧平均后噪声起伏约降 2.8 倍，一屏的最高点从高于中位数八到十分贝
 		/// 落到三分贝上下，真载波的七分贝这才分得出来。
-		/// 原来是存每帧峰表再取最大，恰好反着来：专门把噪声最高那一下当信号。
+		/// 平均对象是未夹断的真实电平（dBFS），不是 0~255 显示字节：
+		/// 字节在高增益波段会顶死在 255，底噪与门槛一起撞顶，什么都找不出来。
 		/// </summary>
 		private void CollectCurrentTile()
 		{
 			int frames = this._scanTileFrames;
-			int[] sum = this._scanTileByteSum;
+			float[] sum = this._scanTileLevelSum;
 			int bins = (sum != null) ? sum.Length : 0;
-			double perUnit = (double)this.spectrumAnalyzer.DisplayRange / 255.0;
 			float displayOffset = (float)this.spectrumAnalyzer.DisplayOffset;
-			int median = 0;
-			int gate = 0;
+			float medianDb = float.NaN;
+			float gateDb = float.NaN;
 			int peaks = 0;
 			int added = 0;
-			if (frames > 0 && bins >= 5 && perUnit > 0.0)
+			int rejectedOutOfBand = 0;
+			int rejectedDc = 0;
+			if (frames > 0 && bins >= 5)
 			{
-				int[] averaged = new int[bins];
+				float[] averaged = new float[bins];
 				for (int i = 0; i < bins; i++)
 				{
-					averaged[i] = sum[i] / frames;
+					averaged[i] = sum[i] / (float)frames;
 				}
 				// 中位数而不是最小值：陷波和边缘滚降会把最低点压得很低，
 				// 拿它当基准，整屏的判据就跟着陷波走。
-				int[] sorted = (int[])averaged.Clone();
+				float[] sorted = (float[])averaged.Clone();
 				Array.Sort(sorted);
-				median = sorted[bins / 2];
-				// 门槛折成字节数，与控件里 GetSignalsAboveNoise 的做法同口径。
-				int thresholdUnits = (int)Math.Ceiling((double)MainForm.WeakSignalDb / perUnit);
-				if (thresholdUnits < 1)
-				{
-					thresholdUnits = 1;
-				}
-				gate = median + thresholdUnits;
-				if (gate > 255)
-				{
-					gate = 255;
-				}
+				medianDb = sorted[bins / 2];
+				// 门槛直接加在真实分贝上，与控件里 GetSignalsAboveNoise 同口径。
+				gateDb = medianDb + (float)MainForm.WeakSignalDb;
 				long mergeWidth = this.ResolveSignalMergeWidth();
 				long centerFrequency = this.spectrumAnalyzer.CenterFrequency;
 				double binWidth = (double)this.spectrumAnalyzer.DisplayedBandwidth / (double)bins;
 				for (int i = 1; i < bins - 1; i++)
 				{
-					int current = averaged[i];
-					if (current < gate)
+					float current = averaged[i];
+					if (float.IsNaN(current) || current < gateDb)
 					{
 						continue;
 					}
@@ -901,6 +906,7 @@ namespace SDRSharp
 					if (frequency < this._scanBandMin || frequency > this._scanBandMax)
 					{
 						this._signalRejectedCount++;
+						rejectedOutOfBand++;
 						continue;
 					}
 					if (MainForm.DcSpikeBins > 0 && binWidth > 0.0)
@@ -909,6 +915,7 @@ namespace SDRSharp
 						if (offCenter < binWidth * (double)MainForm.DcSpikeBins)
 						{
 							this._signalRejectedDcCount++;
+							rejectedDc++;
 							continue;
 						}
 					}
@@ -918,25 +925,32 @@ namespace SDRSharp
 					// 反而变成「比邻居高十二分贝的单点位尖峰」，正好被这条判据全部误杀。
 					// 平均本身已经把随机尖峰压掉 2.8 倍，这道闸留给信号列表那条实时路径。
 					// 电平就是「高于底噪多少」：与门槛比的是同一个量，不再跨帧相减。
-					float level = (float)((double)(current - median) * perUnit);
+					float level = current - medianDb;
 					this.AddScanResult(frequency, level, mergeWidth);
 					added++;
+					// 饱和计数：峰顶到了显示上限（DisplayOffset，默认 -20 dBFS）。
+					// 盲人看不见频谱画面，过半峰值都顶在显示上限时，强度分级已经
+					// 分不清真台和互调产物，必须在收摊时提醒降低增益重扫。
+					this._scanAcceptedPeakCount++;
+					if (current >= displayOffset - 0.2f)
+					{
+						this._scanCeilingPeakCount++;
+					}
 				}
 			}
 			this.ResetTileFrames();
-			// 每片留一行：中位数与门槛都换算成分贝，能直接看出这一屏的底子。
+			// 每片留一行：中位数与门槛都是真实电平（dBFS），能直接对着纵轴刻度看。
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
-				float medianDb = displayOffset + (float)((double)median * perUnit);
-				float gateDb = displayOffset + (float)((double)gate * perUnit);
-				this._accessibilityAnnouncer.Diag("SCAN tile idx=" + (this._scanTileIndex + 1) + "/" + this._scanTileCount + " center=" + this.spectrumAnalyzer.CenterFrequency + " frames=" + frames + " median=" + medianDb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " gate=" + gateDb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " bins=" + bins + " peaks=" + peaks + " added=" + added);
+				System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
+				this._accessibilityAnnouncer.Diag("SCAN tile idx=" + (this._scanTileIndex + 1) + "/" + this._scanTileCount + " center=" + this.spectrumAnalyzer.CenterFrequency + " frames=" + frames + " median=" + medianDb.ToString("0.0", invariant) + " gate=" + gateDb.ToString("0.0", invariant) + " bins=" + bins + " peaks=" + peaks + " added=" + added + " out=" + rejectedOutOfBand + " dc=" + rejectedDc);
 			}
 		}
 
 		/// <summary>本片的累加器归零。换片、换段、收摊都要清，否则上一片的和会带进下一片。</summary>
 		private void ResetTileFrames()
 		{
-			this._scanTileByteSum = null;
+			this._scanTileLevelSum = null;
 			this._scanTileFrames = 0;
 		}
 
@@ -985,7 +999,7 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 采一帧进累加器：逐点位把字节加进去，不是抽峰。
+		/// 采一帧进累加器：逐点位把真实电平（dBFS）加进去，不是抽峰。
 		/// 必须先得到整条平均包络再找峰，噪声才压得下去；
 		/// 只抽峰再取最大值，等于把噪声最高那一下专门挑出来当信号。
 		/// </summary>
@@ -1001,25 +1015,24 @@ namespace SDRSharp
 				return;
 			}
 			// 控件宽度变了点位就变了，长度不一致必须重来，否则会把两套点位加在一起。
-			if (this._scanTileByteSum == null || this._scanTileByteSum.Length != bins)
+			if (this._scanTileLevelSum == null || this._scanTileLevelSum.Length != bins)
 			{
-				this._scanTileByteSum = new int[bins];
+				this._scanTileLevelSum = new float[bins];
 				this._scanTileFrames = 0;
 			}
 			for (int i = 0; i < bins; i++)
 			{
-				int level = this.spectrumAnalyzer.GetSpectrumLevel(i);
-				if (level >= 0)
-				{
-					this._scanTileByteSum[i] += level;
-				}
+				float level = this.spectrumAnalyzer.GetLevelInDb(i);
+				// 读数无效时记一个远低于任何真实电平的占位值：
+				// 浮点累加器的初值是 0，而 0 分贝等于满格信号，不占位反而会造出假峰。
+				this._scanTileLevelSum[i] += float.IsNaN(level) ? MainForm.ScanInvalidLevelDb : level;
 			}
 			this._scanTileFrames++;
 		}
 
 		/// <summary>
 		/// 扫描前确认频谱真的在更新。视图选「瀑布图」或「无」、或者面板被收起时，
-		/// 频谱分析仪不渲染，GetSpectrumLevel 读到的是上一帧：八帧平均等于同一帧复制八份，
+		/// 频谱分析仪不渲染，逐点位读到的都是上一帧旧值：八帧平均等于同一帧复制八份，
 		/// 每一片都会在「当前中心频率所在的位置」上复现同一组假信号。
 		/// 信号监视早就有同款守卫（可见性 + 一秒陈旧），扫描这边原先只判了 SpectrumBinCount。
 		/// </summary>
@@ -1446,41 +1459,36 @@ namespace SDRSharp
 		}
 
 		/// <summary>
-		/// 电平天花板。扫描存的是「高于底噪多少」，而点位字节封顶 255、
-		/// 整屏极差最大就是显示范围，所以这个差值不可能超过 DisplayRange。
+		/// 显示上限（dBFS）：纵轴顶端对应的真实电平（DisplayOffset，默认 -20）。
+		/// 高于它的信号在画面上一样顶格，0~255 字节在这里封顶 255；
+		/// 扫描的饱和判断看的就是平均包络有没有顶到这条线。
 		/// </summary>
 		private float DescribeScanCeiling()
 		{
-			return (float)this.spectrumAnalyzer.DisplayRange;
+			return (float)this.spectrumAnalyzer.DisplayOffset;
 		}
 
 		/// <summary>
-		/// 过半条目的电平都撞在天花板上时，提醒降低射频增益。
+		/// 过半峰值都顶到显示上限时，提醒降低射频增益。
 		/// 盲人看不见瀑布图，增益开过头只会听到一大堆“很强”的信号，
 		/// 分不清哪是真台哪是互调产物——这个判断只能由程序替他说出来。
+		/// 1.8.50 及以前这里拿扫描存下的「高于底噪」去比 DisplayRange，
+		/// 两者连量纲都对不上（一个是差值、一个是纵轴总高），条件几乎永不成立；
+		/// 现在改为收片时直接数平均包络顶到 DisplayOffset 的峰。
 		/// </summary>
 		private string DescribeScanSaturation()
 		{
-			int total = this._scanFoundFrequencies.Count;
+			int total = this._scanAcceptedPeakCount;
 			if (total < 3)
 			{
 				return null;
 			}
-			float ceiling = this.DescribeScanCeiling();
-			int clipped = 0;
-			for (int i = 0; i < total; i++)
-			{
-				float level = this._scanFoundLevels[i];
-				if (!float.IsNaN(level) && level >= ceiling - 0.2f)
-				{
-					clipped++;
-				}
-			}
+			int clipped = this._scanCeilingPeakCount;
 			if (clipped * 2 < total)
 			{
 				return null;
 			}
-			return "其中 " + clipped + " 个电平已经到顶，建议降低射频增益后重扫";
+			return "扫到的峰值里有 " + clipped + " 个顶到显示上限 " + MainForm.FormatDecibels(this.DescribeScanCeiling()) + "，可能增益过高或前端过载，建议降低射频增益后重扫";
 		}
 
 		/// <summary>
@@ -1514,6 +1522,8 @@ namespace SDRSharp
 			this.UpdateMuteButton();
 			this._scanFoundFrequencies.Clear();
 			this._scanFoundLevels.Clear();
+			this._scanAcceptedPeakCount = 0;
+			this._scanCeilingPeakCount = 0;
 			this.ClearScanVote();
 			if (sweep)
 			{

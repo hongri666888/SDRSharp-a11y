@@ -5153,6 +5153,16 @@ namespace SDRSharp
 				return;
 			}
 			MainForm.BandPreset band = MainForm._bandPresets[index];
+			// 巡听进行中切波段：必须在这里、在新波段开口之前就收掉巡听。
+			// 以前靠巡听定时器下一拍发现频率变了再停，日志里（12-23 19:46:10 等）成了
+			// 「新波段先念一句，25 毫秒后被『已停止巡听，停在第 8 个，旧频率』打断」：
+			// 新波段的模式带宽没念全，还报一个已经不在的旧频率。
+			// 这里收摊不播报，把「已停止巡听」并进新波段那一句的开头，一条念完。
+			bool tourWasActive = this._tourActive || this._tourListening;
+			if (!silent && tourWasActive)
+			{
+				this.StopListenTour(false, false, "band");
+			}
 			// 离开当前波段前只保存这个波段自己的参数；这些值不写入按解调模式共享的表。
 			this.SaveCurrentBandState();
 			this.SnapshotCurrentBandFrontendState();
@@ -5247,6 +5257,10 @@ namespace SDRSharp
 			// 参数刚刚由 SetModeState(targetState) 整份应用过，念的就是生效的那一份。
 			// 波段名前面不再加“波段”二字，念起来更短。
 			string text = this.AppendPpmChangeText(this.BuildBandModeStateText(), ppmBefore);
+			if (!silent && tourWasActive)
+			{
+				text = "已停止巡听。" + text;
+			}
 			if (actualFrequency != band.MinimumFrequency)
 			{
 				text += "，已按设备范围调整";
@@ -7299,10 +7313,14 @@ namespace SDRSharp
 					if (this.lockCarrierCheckBox.Checked)
 					{
 						text += "，同步检波";
-					}
-					if (this.useAntiFadingCheckBox.Checked)
-					{
-						text += "，抗衰落";
+						// 抗衰落只在同步检波开着时才真正生效（Vfo 里的条件是
+						// _lockCarrier && _useAntiFading，还要已锁定）。同步检波关着
+						// 还念“抗衰落”，用户会以为它在压衰落，实际一点没起作用——
+						// 航空通信存下来的参数正好是同步检波关、抗衰落开。
+						if (this.useAntiFadingCheckBox.Checked)
+						{
+							text += "，抗衰落";
+						}
 					}
 				}
 				return text;
@@ -7358,7 +7376,20 @@ namespace SDRSharp
 			stringBuilder.Append("，步进 ").Append(this.DescribeStepSizeByIndex(state[7]));
 			stringBuilder.Append("，单增益 ").Append(state[8] == 1 ? "开" : "关");
 			stringBuilder.Append("，同步检波 ").Append(state[10] == 1 ? "开" : "关");
-			stringBuilder.Append("，抗衰落 ").Append(state[11] == 1 ? "开" : "关");
+			// 抗衰落要点是“有没有生效”：同步检波关着时这个开关虽然存的是开，
+			// 实际不参与解调，念成“开”会让人以为衰落已经被压住了。
+			if (state[11] != 1)
+			{
+				stringBuilder.Append("，抗衰落 关");
+			}
+			else if (state[10] == 1)
+			{
+				stringBuilder.Append("，抗衰落 开");
+			}
+			else
+			{
+				stringBuilder.Append("，抗衰落 开，但同步检波关，未生效");
+			}
 			stringBuilder.Append("，立体声 ").Append(state[12] == 1 ? "开" : "关");
 			stringBuilder.Append("，音频滤波 ").Append(state[13] == 1 ? "开" : "关");
 			if (this._vfo != null && this._vfo.DetectorType == DetectorType.CW)
@@ -7428,6 +7459,11 @@ namespace SDRSharp
 			{
 				stringBuilder.Append("，").Append(samplingMode);
 			}
+			string frontendGain = this.DescribeFrontendGainForStatus();
+			if (frontendGain != null)
+			{
+				stringBuilder.Append("，").Append(frontendGain);
+			}
 			bool playing = this._streamControl != null && this._streamControl.IsPlaying;
 			if (!playing)
 			{
@@ -7450,6 +7486,14 @@ namespace SDRSharp
 				stringBuilder.Append("，").Append(rds);
 			}
 			stringBuilder.Append("，").Append(this.DescribeCurrentSignalStatus());
+			// 底噪绝对电平（dBFS，与显示上限同一条刻度）：调射频增益时最直接的对照。
+			// 底噪离显示上限不足几分贝就是增益开过头，跟着「高出底噪 X 分贝」一起听，
+			// 才知道这个 X 是在多高的底噪上量出来的。
+			float noiseFloorDb = (this.spectrumAnalyzer != null) ? this.spectrumAnalyzer.GetNoiseFloorInDb() : float.NaN;
+			if (!float.IsNaN(noiseFloorDb))
+			{
+				stringBuilder.Append("，底噪 ").Append(MainForm.FormatDecibels(noiseFloorDb));
+			}
 			double sampleRate = this.GetInputSampleRateForStatus();
 			if (sampleRate > 0.0)
 			{
@@ -7900,7 +7944,9 @@ namespace SDRSharp
 			text += "F3 增大音量，F4 减小音量。Ctrl 加 Shift 加 I 开始或停止监视信号强度，监视中每秒检查一次，只有出现信号、信号消失、或强度变化超过两分贝时才播报，停在空频率上不会念底噪的抖动。";
 			text += "Ctrl 加 Shift 加 X 开关守听警戒，一个键循环三态：关、只看、看并录。守听只盯你正停着的这个频率，判据和信号监视一样，连续两次读数都不是底噪才算出现信号，出现和消失各念一次，衰落期三十秒内不重复念。看并录时出现信号会自动开始录音，信号消失且已录满十秒就自动停，停的时候把时长和文件位置一起念出来。换带宽、换模式、停止接收、到录音时长上限、磁盘快满这几种情况停录后，守听退回只看，不关闭。守听录音期间按 Ctrl 加 R，这一段继续录、改成手动，再按一次才停。开着守听时按 Ctrl 加 Shift 加 I 会被忽略，因为两者判据相同，同时开只会把同一句话念两遍。";
 			text += "收听日志常开，不用记着打开：在一个频率上停留满十秒，离开时就记一条，写时间、频率、模式、台名、来源、时长和当时的信号判语。按 Ctrl 加 Shift 加 3 念摘要：今天记了几条、最后一次是什么、文件在哪个文件夹。日志按月一个文件，在程序目录的收听日志文件夹里，记事本就能看，删也是直接删文件。要关掉的话，在配置文件里把 A11y.ListenLog 改成 0。";
-			text += "巡听：裸 F9 先把当前波段扫一遍，再逐个停在信号上让你听，每个停十五秒，按强度从强到弱，先听最强的。开始时会念一共几个、大概要多久。听的时候空格跳到下一个，左方向键回上一个，Escape 停止。Ctrl 加 F9 是循环巡听，听完最后一个回到第一个。停留中要是自己调了频率，巡听立刻停在那儿，不会过十五秒又把频率抢回去。正在录音时开不了巡听，先按 Ctrl 加 R 停。想只扫不停、只看列表，用裸 S 全频段扫。";
+			// 停留秒数跟着配置走（A11y.TourStaySeconds，默认 10）：这里原先把「十秒」
+			// 写死成「十五秒」，与播报、实际停留全对不上，改配置后更离谱。
+			text += "巡听：裸 F9 先把当前波段扫一遍，再逐个停在信号上让你听，每个停" + TourStaySeconds + " 秒，按强度从强到弱，先听最强的。开始时会念一共几个、大概要多久。听的时候空格跳到下一个，左方向键回上一个，Escape 停止。Ctrl 加 F9 是循环巡听，听完最后一个回到第一个。停留中要是自己调了频率，巡听立刻停在那儿，不会过" + TourStaySeconds + " 秒又把频率抢回去。正在录音时开不了巡听，先按 Ctrl 加 R 停。想只扫不停、只看列表，用裸 S 全频段扫。";
 			text += "本地数据占地方了，按住 Ctrl 和 Shift 按 9 念清单：信号列表、设置快照、收听日志、诊断日志、录音各有多少个文件、占多大，最后是收藏有几条。按数字选一类，再按同一个数字才真删，删的东西都进回收站，十秒内不确认就自动作废。六是清前四类全部，不动录音也不动收藏；收藏单独按九。正在录音时清不了录音，先按 Ctrl 加 R 停。";
 			text += "在 NFM 或 AM 模式下，Ctrl 加 Shift 加 Q 开关静噪，Ctrl 加 Shift 加 F3 增大静噪阈值，加 F4 减小静噪阈值，每次五；要更细就松掉 Ctrl、只留 Shift 再按 F3 或 F4，每次一。";
 			text += "AM 模式下的静噪阈值可以换算成分贝：把这个数减一百五十，零就是负一百五十，一百就是负五十。NFM 是另一套刻度，只能比大小。";
@@ -7910,7 +7956,7 @@ namespace SDRSharp
 			text += "滤波器阶数：Ctrl 加 Shift 加 T 增大，加 Y 减小，每次一百阶；要更细就按 Shift 加同一个键，每次十阶。阶数越大滤波越陡，也越费处理器。";
 			text += "解调细节开关：Ctrl 加 Shift 加 O 开关 FM 立体声，只在 WFM 下有效；加 B 循环切换滤波器窗类型，会念出名称；加 H 开关同步检波，AM、DSB、USB、LSB 可用；加 Z 开关抗衰落，要先开同步检波，并且只在 AM 或 DSB 下有效；加 M 静音或取消静音。";
 			text += "频率校正：Ctrl 加 Shift 加 P 增大，加 V 减小，每次五 ppm；按住 Shift 再按同一个键是精调，每次一 ppm。加 F 只念当前值，加 0 归零；只按 Shift 加 0 也能归零。这个值是补晶振误差的，设了之后硬件收到的频率会挪动，显示频率不变；调完声音反而更差，就往反方向调。这个值和带宽、静噪一样按波段按模式各记一份，换波段会自动换成那一段存的数；某一段第一次用时从你上一次设的值起步，不会归零。程序启动时会念一次当前生效的值，不用先按键确认。";
-			text += "Ctrl 加 Shift 加 F2 念本波段本模式保存的完整参数：带宽、滤波器阶数、静噪、自动增益、频率校正，换波段前想核对一遍时用。";
+			text += "F2 念当前状态摘要：频率、波段、模式、带宽、关键参数，加上信号强度、底噪、采样率、调谐方式；超过 24 兆赫的正交采样波段还会念当前射频增益，是自动还是多少分贝，调增益时按它核对。Ctrl 加 Shift 加 F2 念本波段本模式保存的完整参数：带宽、滤波器阶数、静噪、自动增益、频率校正，换波段前想核对一遍时用。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪、自动增益和频率校正等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";

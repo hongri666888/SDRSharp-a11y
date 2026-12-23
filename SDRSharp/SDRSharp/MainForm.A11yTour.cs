@@ -560,13 +560,18 @@ namespace SDRSharp
 				return float.NaN;
 			}
 			int bins = this.spectrumAnalyzer.SpectrumBinCount;
-			long leftEdge = (bins > 0) ? this.spectrumAnalyzer.GetFrequencyAtBin(0) : 0L;
-			double binWidth = (bins > 0) ? (double)this.spectrumAnalyzer.DisplayedBandwidth / (double)bins : 0.0;
-			if (bins <= 0 || leftEdge <= 0L || binWidth <= 0.0)
+			double bandwidth = (double)this.spectrumAnalyzer.DisplayedBandwidth;
+			if (bins <= 0 || bandwidth <= 0.0)
 			{
 				return float.NaN;
 			}
-			int bin = (int)Math.Round((double)(frequency - leftEdge) / binWidth);
+			double binWidth = bandwidth / (double)bins;
+			// 窗口左缘用「显示中心 − 半个显示带宽」现算，不能要求它大于 0：
+			// 中波广播下半段（调在约 816 千赫以下时）窗口左缘会落到 0 赫兹以下，
+			// 旧写法判 leftEdge<=0 就直接返回 NaN——1.8.51 实测 532.8 千赫
+			// 两轮复核日志全是 live=NaN。频率本身为正、落进窗口即可。
+			double leftEdge = (double)this.spectrumAnalyzer.DisplayCenterFrequency - bandwidth / 2.0;
+			int bin = (int)Math.Round((frequency - leftEdge) / binWidth);
 			if (bin < 0 || bin >= bins)
 			{
 				return float.NaN;
@@ -598,7 +603,7 @@ namespace SDRSharp
 
 		/// <summary>
 		/// 停止巡听。reason 只用于日志与收尾说法：
-		///   done（自然听完）  esc / key（用户按键停）  manual（用户调了频率）  scan（扫描阶段就停）
+		///   done（自然听完）  esc / key（用户按键停）  manual（用户调了频率）  band（用户切了波段）  scan（扫描阶段就停）
 		/// restore 为真时连同频率与中心一起还原；为假时停在当前这个地方。
 		/// </summary>
 		private void StopListenTour(bool announce, bool restore, string reason)
@@ -849,6 +854,22 @@ namespace SDRSharp
 			if (holdForOneMoreRound && !float.IsNaN(previousLevel))
 			{
 				stringBuilder.Append("，刚才 ").Append(MainForm.FormatDecibels(previousLevel));
+			}
+			// 巡听也要说「峰值顶到显示上限」：扫出的首台是整轮最强的一个，
+			// 这一句跟着它念，只占首台这一次，后续停台一个字不加（P6 判据 2 看的是第二个台起）。
+			// key 带波段号：换到另一个同样过载的波段时，值得再提醒一次。
+			// 判据是 DescribeScanSaturation()，与 F9 扫描收摊那一路同一份计数、同一句话。
+			if (this._tourRound == 1 && this._tourIndex == 0)
+			{
+				string saturation = this.DescribeScanSaturation();
+				if (saturation != null)
+				{
+					string saturationHint = this.OnceHint("tour-sat-" + this._activeBandIndex, "。" + saturation);
+					if (saturationHint != null)
+					{
+						stringBuilder.Append(saturationHint);
+					}
+				}
 			}
 			return stringBuilder.ToString();
 		}

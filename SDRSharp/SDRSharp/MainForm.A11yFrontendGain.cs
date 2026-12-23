@@ -27,6 +27,16 @@ namespace SDRSharp
 		private readonly Dictionary<int, BandFrontendState> _bandFrontendByIndex = new Dictionary<int, BandFrontendState>();
 		private string _bandFrontendSavedText = string.Empty;
 
+		// 换波段恢复前端策略时，从直采波段切到正交波段要等调谐线程真正改完频率、
+		// RTL 面板把「调谐器可用」勾选框重新启用之后才能设得进去（见 TryRestore 注释）。
+		// 失败就每 50 毫秒重试一次，最多 20 次（约 1 秒），超过就放弃并留诊断日志。
+		private const int FrontendRestoreMaxAttempts = 20;
+		private const int FrontendRestoreRetryIntervalMs = 50;
+		private int _frontendRestoreToken;
+		private int _frontendRestoreAttempt;
+		private int _frontendRestorePendingIndex = -1;
+		private System.Windows.Forms.Timer _frontendRestoreTimer;
+
 		/// <summary>
 		/// 配置形如 "0:0:245;16:1:180"，含义是「波段序号:调谐器AGC开/关:十分之一分贝」。
 		/// 认不出的项单独跳过，不因为一条坏数据整份放弃。旧版只有增益
@@ -148,6 +158,12 @@ namespace SDRSharp
 			{
 				return;
 			}
+			// 这个波段的前端恢复还在重试路上（刚跨进正交波段、面板还没启用），
+			// 现在读到的只是半路状态，别拿它覆盖已存好的档位。
+			if (this._frontendRestorePendingIndex == index)
+			{
+				return;
+			}
 			IFrontendGainAbsoluteControl frontend = this._frontendController as IFrontendGainAbsoluteControl;
 			if (frontend == null)
 			{
@@ -163,11 +179,20 @@ namespace SDRSharp
 			if (!agc)
 			{
 				int current;
-				if (!frontend.TryGetGainTenthsDb(out current, out failureReason))
+				if (frontend.TryGetGainTenthsDb(out current, out failureReason))
 				{
-					current = 0;
+					gainTenthsDb = current;
 				}
-				gainTenthsDb = current;
+				else
+				{
+					// 读不到当前增益（直采时调谐器被旁路，面板把增益锁住）时不能拿 0 当读数：
+					// 12-23 实测业余 23 厘米存好的 254 就是这样被刷成 0 的。有旧值就沿用旧值。
+					BandFrontendState rememberedGain;
+					if (this._bandFrontendByIndex.TryGetValue(index, out rememberedGain))
+					{
+						gainTenthsDb = rememberedGain.GainTenthsDb;
+					}
+				}
 			}
 			else
 			{
@@ -201,9 +226,25 @@ namespace SDRSharp
 		/// 再在 AGC 关时设增益——否则增益 setter 会撞上「自动增益已开启」被拒。
 		/// 第一次进某波段没存档就沿用当前状态并登记，不凭空跳一下。这里不播报：
 		/// 换波段本来就念波段名，恢复是静默动作。
+		/// 时机上不能只试一次：真正改设备频率的是调谐线程（每毫秒一次），跨过 24 兆赫时
+		/// RTL 面板还要等它那条界面更新把「调谐器可用」置回来；当场就设会被面板以
+		/// 「现在是直接采样」拒掉（12-23 实测 22:34:45 从短波进业余 23 厘米就是这样：
+		/// 恢复静默失败，离开波段时快照读不到增益、把已存的 254 刷成 0）。
+		/// 所以没做成时每 50 毫秒重试，最多约 1 秒；期间换了波段就作废重来。
 		/// </summary>
 		private void RestoreBandFrontendStateForActiveBand()
 		{
+			this._frontendRestoreToken++;
+			this.StopFrontendRestoreRetryTimer();
+			this.TryRestoreBandFrontendStateForActiveBand(this._frontendRestoreToken, 0);
+		}
+
+		private void TryRestoreBandFrontendStateForActiveBand(int token, int attempt)
+		{
+			if (token != this._frontendRestoreToken)
+			{
+				return;
+			}
 			if (this._sweepActive)
 			{
 				return;
@@ -218,28 +259,46 @@ namespace SDRSharp
 			{
 				return;
 			}
+			// 目标波段是否该走正交采样（调谐器工作）。直采波段调谐器被旁路，设不进去也不算错。
+			bool quadratureTarget = this.DescribeSamplingMode() == "正交采样";
 			string failureReason;
 			BandFrontendState state;
 			if (this._bandFrontendByIndex.TryGetValue(index, out state))
 			{
 				if (state.TunerAgc != 0)
 				{
-					frontend.TrySetTunerAgc(true, out failureReason);
-					if (this._accessibilityAnnouncer != null)
+					if (frontend.TrySetTunerAgc(true, out failureReason))
 					{
-						this._accessibilityAnnouncer.Diag("FRONTEND BAND idx=" + index + " agc=1 action=restore");
+						this._frontendRestorePendingIndex = -1;
+						this.DiagFrontendBand("FRONTEND BAND idx=" + index + " agc=1 action=restore" + (attempt > 0 ? " try=" + attempt : string.Empty));
+					}
+					else if (this.ScheduleFrontendRestoreRetry(token, index, attempt, quadratureTarget))
+					{
+						return;
+					}
+					else
+					{
+						this._frontendRestorePendingIndex = -1;
+						this.DiagFrontendBand("FRONTEND BAND idx=" + index + " agc=1 action=restore-skip reason=" + failureReason);
 					}
 				}
 				else
 				{
-					if (frontend.TrySetTunerAgc(false, out failureReason))
+					int actual;
+					if (frontend.TrySetTunerAgc(false, out failureReason)
+						&& frontend.TrySetGainTenthsDb(state.GainTenthsDb, out actual, out failureReason))
 					{
-						int actual;
-						frontend.TrySetGainTenthsDb(state.GainTenthsDb, out actual, out failureReason);
-						if (this._accessibilityAnnouncer != null)
-						{
-							this._accessibilityAnnouncer.Diag("FRONTEND BAND idx=" + index + " agc=0 gain_db10=" + actual + " action=restore");
-						}
+						this._frontendRestorePendingIndex = -1;
+						this.DiagFrontendBand("FRONTEND BAND idx=" + index + " agc=0 gain_db10=" + actual + " action=restore" + (attempt > 0 ? " try=" + attempt : string.Empty));
+					}
+					else if (this.ScheduleFrontendRestoreRetry(token, index, attempt, quadratureTarget))
+					{
+						return;
+					}
+					else
+					{
+						this._frontendRestorePendingIndex = -1;
+						this.DiagFrontendBand("FRONTEND BAND idx=" + index + " agc=0 gain_db10=" + state.GainTenthsDb + " action=restore-skip reason=" + failureReason);
 					}
 				}
 			}
@@ -248,25 +307,113 @@ namespace SDRSharp
 				bool agc;
 				if (!frontend.TryGetTunerAgc(out agc, out failureReason))
 				{
+					if (this.ScheduleFrontendRestoreRetry(token, index, attempt, quadratureTarget))
+					{
+						return;
+					}
+					this._frontendRestorePendingIndex = -1;
 					return;
 				}
 				int gainTenthsDb = 0;
-				if (!agc)
+				if (!agc && !frontend.TryGetGainTenthsDb(out gainTenthsDb, out failureReason))
 				{
-					int current;
-					if (!frontend.TryGetGainTenthsDb(out current, out failureReason))
+					// 正交波段读不到增益多半是刚跨过 24 兆赫、面板还没启用；别急着登记 0，
+					// 否则以后每次进这个波段都被恢复成 0 dB。
+					if (this.ScheduleFrontendRestoreRetry(token, index, attempt, quadratureTarget))
 					{
-						current = 0;
+						return;
 					}
-					gainTenthsDb = current;
+					gainTenthsDb = 0;
 				}
+				this._frontendRestorePendingIndex = -1;
 				this._bandFrontendByIndex[index] = new BandFrontendState { TunerAgc = agc ? 1 : 0, GainTenthsDb = gainTenthsDb };
-				if (this._accessibilityAnnouncer != null)
-				{
-					this._accessibilityAnnouncer.Diag("FRONTEND BAND idx=" + index + " agc=" + (agc ? 1 : 0) + " gain_db10=" + gainTenthsDb + " action=inherit");
-				}
+				this.DiagFrontendBand("FRONTEND BAND idx=" + index + " agc=" + (agc ? 1 : 0) + " gain_db10=" + gainTenthsDb + " action=inherit");
 			}
 			this.SaveBandFrontendStates();
+		}
+
+		/// <summary>还有重试额度、且目标波段确实是正交采样（面板稍后会启用调谐器）→ 排下一次重试。</summary>
+		private bool ScheduleFrontendRestoreRetry(int token, int index, int attempt, bool quadratureTarget)
+		{
+			if (!quadratureTarget || attempt >= FrontendRestoreMaxAttempts || token != this._frontendRestoreToken)
+			{
+				return false;
+			}
+			this._frontendRestoreAttempt = attempt + 1;
+			this._frontendRestorePendingIndex = index;
+			if (this._frontendRestoreTimer == null)
+			{
+				this._frontendRestoreTimer = new System.Windows.Forms.Timer();
+				this._frontendRestoreTimer.Interval = FrontendRestoreRetryIntervalMs;
+				this._frontendRestoreTimer.Tick += this.FrontendRestoreRetryTick;
+			}
+			this._frontendRestoreTimer.Stop();
+			this._frontendRestoreTimer.Start();
+			return true;
+		}
+
+		private void FrontendRestoreRetryTick(object sender, EventArgs e)
+		{
+			if (this._frontendRestoreTimer != null)
+			{
+				this._frontendRestoreTimer.Stop();
+			}
+			this.TryRestoreBandFrontendStateForActiveBand(this._frontendRestoreToken, this._frontendRestoreAttempt);
+		}
+
+		private void StopFrontendRestoreRetryTimer()
+		{
+			if (this._frontendRestoreTimer != null)
+			{
+				this._frontendRestoreTimer.Stop();
+			}
+			this._frontendRestoreAttempt = 0;
+			this._frontendRestorePendingIndex = -1;
+		}
+
+		private void DiagFrontendBand(string message)
+		{
+			if (this._accessibilityAnnouncer != null)
+			{
+				this._accessibilityAnnouncer.Diag(message);
+			}
+		}
+
+		/// <summary>
+		/// F2 状态摘要里的射频增益读数。只在 RTL 正交采样（调谐器在工作）时给：
+		/// 24 兆赫以下直采，调谐器被旁路，增益根本调不动，念了会让人以为它生效；
+		/// 其他前端没有绝对增益接口，同样不念。AGC 开着念「射频自动增益」，
+		/// 关着念当前档位的实际增益，格式与增益快捷键那一声一致（如「射频增益 32点8 分贝」）。
+		/// 盲人看不到设备面板里的增益滑块，改完增益只能靠这里核对。
+		/// </summary>
+		private string DescribeFrontendGainForStatus()
+		{
+			if (this.DescribeSamplingMode() != "正交采样")
+			{
+				return null;
+			}
+			IFrontendGainAbsoluteControl frontend = this._frontendController as IFrontendGainAbsoluteControl;
+			if (frontend == null)
+			{
+				return null;
+			}
+			string failureReason;
+			bool agc;
+			if (!frontend.TryGetTunerAgc(out agc, out failureReason))
+			{
+				return null;
+			}
+			if (agc)
+			{
+				return "射频自动增益";
+			}
+			int gainTenthsDb;
+			if (!frontend.TryGetGainTenthsDb(out gainTenthsDb, out failureReason))
+			{
+				return null;
+			}
+			string gainText = (gainTenthsDb / 10.0).ToString("0.#", CultureInfo.InvariantCulture).Replace(".", "点");
+			return "射频增益 " + gainText + " 分贝";
 		}
 	}
 }

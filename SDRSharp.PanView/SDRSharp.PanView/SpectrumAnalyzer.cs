@@ -287,6 +287,11 @@ namespace SDRSharp.PanView
 		// ------------------------------------------------------------------
 		//  无障碍支持：只读快照接口，供主程序朗读频谱内容。
 		//  全部只读，不参与绘制与 FFT 计算；数据未就绪时返回安全值，不抛异常。
+		//  电平一律取未量化的浮点包络（单位 dBFS）：
+		//  显示用的 0~255 字节是按 [DisplayOffset - DisplayRange, DisplayOffset]
+		//  夹断后再量化出来的画面数据。高出显示上限的强台全被压成同一个 255，
+		//  增益稍高、底噪逼近显示上限的波段（如航空波段）连底噪和门限都会一起撞顶，
+		//  高低差被截成 0，整段判读失灵；所以朗读与扫描用的读数绝不能走字节。
 		// ------------------------------------------------------------------
 
 		/// <summary>当前频谱数据的点数（显示宽度上的采样列数）。未就绪返回 0。</summary>
@@ -294,26 +299,15 @@ namespace SDRSharp.PanView
 		{
 			get
 			{
-				byte[] envelope = this._scaledSpectrumEnvelope;
+				float[] envelope = this._smoothedSpectrumEnvelope;
 				return (envelope == null) ? 0 : envelope.Length;
 			}
-		}
-
-		/// <summary>取某个点位的幅度（0-255，越大越强）。越界或未就绪返回 -1。</summary>
-		public int GetSpectrumLevel(int bin)
-		{
-			byte[] envelope = this._scaledSpectrumEnvelope;
-			if (envelope == null || bin < 0 || bin >= envelope.Length)
-			{
-				return -1;
-			}
-			return (int)envelope[bin];
 		}
 
 		/// <summary>把点位下标换算成实际频率（Hz）。越界或未就绪返回 0。</summary>
 		public long GetFrequencyAtBin(int bin)
 		{
-			byte[] envelope = this._scaledSpectrumEnvelope;
+			float[] envelope = this._smoothedSpectrumEnvelope;
 			if (envelope == null || envelope.Length == 0 || bin < 0 || bin >= envelope.Length)
 			{
 				return 0L;
@@ -323,42 +317,41 @@ namespace SDRSharp.PanView
 			return leftEdge + (long)offset;
 		}
 
-		/// <summary>取某个点位的强度（分贝），按当前显示范围与偏移换算。无效时返回 NaN。</summary>
+		/// <summary>取某个点位的真实电平（dBFS，未夹断）。越界、未就绪或数值无效返回 NaN。</summary>
 		public float GetLevelInDb(int bin)
 		{
-			int level = this.GetSpectrumLevel(bin);
-			if (level < 0)
+			float[] envelope = this._smoothedSpectrumEnvelope;
+			if (envelope == null || bin < 0 || bin >= envelope.Length)
 			{
 				return float.NaN;
 			}
-			return (float)this._displayOffset + (float)level * (float)this._displayRange / 255f;
+			return SpectrumAnalyzer.SanitizeLevel(envelope[bin]);
 		}
 
-		/// <summary>底噪分贝：取整个显示范围幅度的中位数，单点强信号不会把基准拉高。</summary>
+		/// <summary>底噪（dBFS）：取整个显示范围真实电平的中位数，单点强信号不会把基准拉高。</summary>
 		public float GetNoiseFloorInDb()
 		{
-			byte[] envelope = this._scaledSpectrumEnvelope;
-			if (envelope == null || envelope.Length == 0)
-			{
-				return float.NaN;
-			}
-			int median = this.GetNoiseFloorByte();
-			return (float)this._displayOffset + (float)median * (float)this._displayRange / 255f;
+			return SpectrumAnalyzer.GetMedianLevelInDb(this._smoothedSpectrumEnvelope);
 		}
 
-		/// <summary>整个显示范围的幅度极差（分贝）。接近 0 说明数据是一片空白，设备没在输出。</summary>
+		/// <summary>整个显示范围的幅度极差（分贝，真实电平，不经 0~255 量化）。接近 0 说明数据是一片空白，设备没在输出。</summary>
 		public float GetSpectrumSpanInDb()
 		{
-			byte[] envelope = this._scaledSpectrumEnvelope;
+			float[] envelope = this._smoothedSpectrumEnvelope;
 			if (envelope == null || envelope.Length == 0)
 			{
 				return float.NaN;
 			}
-			int min = 255;
-			int max = 0;
+			float min = float.MaxValue;
+			float max = float.MinValue;
+			bool any = false;
 			for (int i = 0; i < envelope.Length; i++)
 			{
-				int value = (int)envelope[i];
+				float value = SpectrumAnalyzer.SanitizeLevel(envelope[i]);
+				if (float.IsNaN(value))
+				{
+					continue;
+				}
 				if (value > max)
 				{
 					max = value;
@@ -367,54 +360,47 @@ namespace SDRSharp.PanView
 				{
 					min = value;
 				}
+				any = true;
 			}
-			return (float)(max - min) * (float)this._displayRange / 255f;
+			return any ? (max - min) : float.NaN;
 		}
 
 		/// <summary>
 		/// 找高于底噪指定分贝的局部峰，按强度降序返回点位下标。
-		/// maxCount 小于等于 0 时返回全部。相比用固定字节阈值，这里以底噪为基准，
-		/// 更贴合"这一格到底有没有信号"的判断。
+		/// maxCount 小于等于 0 时返回全部。底噪取整屏真实电平的中位数，
+		/// 门限直接按「电平 - 底噪 >= thresholdDb」比较，不折成字节，
+		/// 不受 DisplayOffset / DisplayRange 的夹断限制。
 		/// </summary>
 		public int[] GetSignalsAboveNoise(float thresholdDb, int maxCount)
 		{
-			byte[] envelope = this._scaledSpectrumEnvelope;
-			if (envelope == null || envelope.Length < 3 || this._displayRange <= 0)
+			float[] envelope = this._smoothedSpectrumEnvelope;
+			if (envelope == null || envelope.Length < 3 || float.IsNaN(thresholdDb) || float.IsInfinity(thresholdDb))
 			{
 				return new int[0];
 			}
-			float perUnit = (float)this._displayRange / 255f;
-			if (perUnit <= 0f)
+			float noise = SpectrumAnalyzer.GetMedianLevelInDb(envelope);
+			if (float.IsNaN(noise))
 			{
 				return new int[0];
 			}
-			int thresholdUnits = (int)Math.Ceiling((double)(thresholdDb / perUnit));
-			if (thresholdUnits < 1)
-			{
-				thresholdUnits = 1;
-			}
-			int gate = this.GetNoiseFloorByte() + thresholdUnits;
-			if (gate > 255)
-			{
-				gate = 255;
-			}
+			float gate = noise + thresholdDb;
 			const int MergeWidth = 4;
 			List<int> peaks = new List<int>();
 			for (int i = 1; i < envelope.Length - 1; i++)
 			{
-				int current = (int)envelope[i];
-				if (current < gate)
+				float current = envelope[i];
+				if (float.IsNaN(current) || current < gate)
 				{
 					continue;
 				}
-				if ((int)envelope[i - 1] > current || (int)envelope[i + 1] > current)
+				if (envelope[i - 1] > current || envelope[i + 1] > current)
 				{
 					continue;
 				}
 				if (peaks.Count > 0 && i - peaks[peaks.Count - 1] <= MergeWidth)
 				{
 					int last = peaks[peaks.Count - 1];
-					if (current > (int)envelope[last])
+					if (current > envelope[last])
 					{
 						peaks[peaks.Count - 1] = i;
 					}
@@ -428,7 +414,7 @@ namespace SDRSharp.PanView
 			}
 			peaks.Sort(delegate(int a, int b)
 			{
-				return ((int)envelope[b]).CompareTo((int)envelope[a]);
+				return envelope[b].CompareTo(envelope[a]);
 			});
 			if (maxCount > 0 && peaks.Count > maxCount)
 			{
@@ -437,62 +423,42 @@ namespace SDRSharp.PanView
 			return peaks.ToArray();
 		}
 
-		/// <summary>以字节为单位的底噪（0~255），用 256 格直方图取中位数，O(n) 且无额外分配。</summary>
-		private int GetNoiseFloorByte()
+		/// <summary>把无效电平（NaN/无穷）折成 NaN，其余原样返回。</summary>
+		private static float SanitizeLevel(float value)
 		{
-			byte[] envelope = this._scaledSpectrumEnvelope;
-			if (envelope == null || envelope.Length == 0)
+			if (float.IsNaN(value) || float.IsInfinity(value))
 			{
-				return 0;
+				return float.NaN;
 			}
-			int[] histogram = new int[256];
-			for (int i = 0; i < envelope.Length; i++)
-			{
-				histogram[envelope[i]]++;
-			}
-			int half = (envelope.Length + 1) / 2;
-			int accumulated = 0;
-			for (int value = 0; value < 256; value++)
-			{
-				accumulated += histogram[value];
-				if (accumulated >= half)
-				{
-					return value;
-				}
-			}
-			return 0;
+			return value;
 		}
 
 		/// <summary>
-		/// 找出显示范围内最强的若干个峰，返回按幅度降序的点位下标。
-		/// windowSize 为判定峰值的邻域宽度，传 0 或负数按 5 处理。
+		/// 浮点包络的中位数（dB）。跳过无效点；一个有效点都没有时返回 NaN。
+		/// 排序副本不改动原包络，O(n log n)：本机约 580 个点位，一次不到 0.1 毫秒。
 		/// </summary>
-		public int[] GetStrongestPeaks(int maxCount, int windowSize)
+		private static float GetMedianLevelInDb(float[] envelope)
 		{
-			byte[] envelope = this._scaledSpectrumEnvelope;
-			if (envelope == null || envelope.Length == 0 || maxCount <= 0)
+			if (envelope == null || envelope.Length == 0)
 			{
-				return new int[0];
+				return float.NaN;
 			}
-			if (windowSize <= 0)
+			float[] copy = new float[envelope.Length];
+			int count = 0;
+			for (int i = 0; i < envelope.Length; i++)
 			{
-				windowSize = 5;
+				float value = SpectrumAnalyzer.SanitizeLevel(envelope[i]);
+				if (!float.IsNaN(value))
+				{
+					copy[count++] = value;
+				}
 			}
-			List<int> found = new List<int>();
-			PeakDetector.GetPeaks(envelope, found, windowSize);
-			if (found.Count == 0)
+			if (count == 0)
 			{
-				return new int[0];
+				return float.NaN;
 			}
-			found.Sort(delegate(int a, int b)
-			{
-				return ((int)envelope[b]).CompareTo((int)envelope[a]);
-			});
-			if (found.Count > maxCount)
-			{
-				found.RemoveRange(maxCount, found.Count - maxCount);
-			}
-			return found.ToArray();
+			Array.Sort(copy, 0, count);
+			return copy[count / 2];
 		}
 
 		public int DisplayRange
@@ -1425,6 +1391,10 @@ namespace SDRSharp.PanView
 			{
 				this._scaledSpectrumEnvelope[i] = 0;
 				this._scaledSpectrumMinimum[i] = 0;
+				// 浮点包络是朗读与扫描的电平来源，必须跟着一起清，
+				// 否则画面已经归零、读数还停在上一帧的旧值上。
+				this._smoothedSpectrumEnvelope[i] = -250f;
+				this._smoothedSpectrumMinimum[i] = -250f;
 			}
 			this._peak = 0f;
 			this._floor = 0f;
@@ -1610,6 +1580,13 @@ namespace SDRSharp.PanView
 					this._scaledSpectrumMinimum = new byte[num];
 					this._smoothedSpectrumEnvelope = new float[num];
 					this._smoothedSpectrumMinimum = new float[num];
+					// 与构造函数初值保持一致：新数组默认 0 分贝是全屏最高电平，
+					// 在下一帧渲染到来之前，任何读数都会把一片空白念成「满格信号」。
+					for (int i = 0; i < this._smoothedSpectrumEnvelope.Length; i++)
+					{
+						this._smoothedSpectrumEnvelope[i] = -250f;
+						this._smoothedSpectrumMinimum[i] = -250f;
+					}
 					this._temp = new float[num];
 					this._envelopePoints = new Point[num + 2];
 					this._minMaxPoints = new Point[num * 2 + 2];
