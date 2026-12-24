@@ -175,6 +175,7 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Diag("SHORTCUT MUTE on=" + (muted ? "1" : "0") + " volume=" + this.audioGainTrackBar.Value);
 			}
 			this._accessibilityAnnouncer.Announce(text, false);
+			this.NoteMuteShortcutAnnounced(muted);
 		}
 	}
 }

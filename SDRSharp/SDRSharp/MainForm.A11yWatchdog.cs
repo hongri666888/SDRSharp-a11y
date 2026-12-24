@@ -43,6 +43,36 @@ namespace SDRSharp
 		private double _watchdogSampleRate;
 
 		/// <summary>
+		/// 快捷键切静音时已经即时念过「已静音」/「已取消静音，音量 N」，
+		/// 看门狗对同一次切换再补一句「已静音」/「已恢复」，同一件事就念了两遍。
+		/// 这里记下快捷键刚播过的方向，只压紧跟其后的那一条看门狗播报（且只用一次）。
+		/// </summary>
+		private const int WatchdogMuteShortcutCoverMs = 6000;
+		private bool _watchdogSkipMutedSpeech;
+		private int _watchdogSkipMutedTick;
+		private bool _watchdogSkipRecoveredSpeech;
+		private int _watchdogSkipRecoveredTick;
+
+		/// <summary>快捷键切静音/取消静音后调用，告诉看门狗这一句已经即时念过。</summary>
+		private void NoteMuteShortcutAnnounced(bool muted)
+		{
+			int now = Environment.TickCount;
+			if (muted)
+			{
+				// 反向作废：上一轮没等到转移的取消静音标记不能拿来压这一轮。
+				this._watchdogSkipRecoveredSpeech = false;
+				this._watchdogSkipMutedSpeech = true;
+				this._watchdogSkipMutedTick = now;
+			}
+			else
+			{
+				this._watchdogSkipMutedSpeech = false;
+				this._watchdogSkipRecoveredSpeech = true;
+				this._watchdogSkipRecoveredTick = now;
+			}
+		}
+
+		/// <summary>
 		/// 计数走这个方法，不从嵌套类里对字段取 ref：
 		/// MainForm 的继承链上有 MarshalByRefObject（Control 的祖先），
 		/// 外部对实例字段取 ref 会报 CS0197。单域进程本无实际风险，
@@ -280,7 +310,18 @@ namespace SDRSharp
 						// 用户看不出原因，才把音量与静噪状态报出来。
 						if (this._vfo != null && this._vfo.Muted)
 						{
-							this._accessibilityAnnouncer.Announce("已静音", false);
+							// 快捷键刚念过「已静音」：同一次静音不再补第二遍；不是快捷键切的一律照旧念。
+							bool coveredMuted = this._watchdogSkipMutedSpeech
+								&& unchecked(Environment.TickCount - this._watchdogSkipMutedTick) <= MainForm.WatchdogMuteShortcutCoverMs;
+							this._watchdogSkipMutedSpeech = false;
+							if (coveredMuted)
+							{
+								this._accessibilityAnnouncer.Diag("WATCHDOG speech skipped muted-by-shortcut");
+							}
+							else
+							{
+								this._accessibilityAnnouncer.Announce("已静音", false);
+							}
 						}
 						else
 						{
@@ -289,8 +330,25 @@ namespace SDRSharp
 					}
 					break;
 				default:
-					// 从静音里缓过来和从断流里缓过来不是一回事，别混成一句。
-					this._accessibilityAnnouncer.Announce(previousState == 4 ? "已恢复" : "接收已恢复", false);
+					if (previousState == 4)
+					{
+						// 快捷键刚念过「已取消静音，音量 N」：紧随其后的恢复不再补一句「已恢复」，
+						// 免得同一件事念两遍；不是快捷键恢复的照旧念。
+						bool coveredRecovered = this._watchdogSkipRecoveredSpeech
+							&& unchecked(Environment.TickCount - this._watchdogSkipRecoveredTick) <= MainForm.WatchdogMuteShortcutCoverMs;
+						this._watchdogSkipRecoveredSpeech = false;
+						if (coveredRecovered)
+						{
+							this._accessibilityAnnouncer.Diag("WATCHDOG speech skipped recovered-by-shortcut");
+							break;
+						}
+						this._accessibilityAnnouncer.Announce("已恢复", false);
+					}
+					else
+					{
+						// 从断流里缓过来和从静音/静噪里缓过来不是一回事，别混成一句。
+						this._accessibilityAnnouncer.Announce("接收已恢复", false);
+					}
 					break;
 			}
 		}

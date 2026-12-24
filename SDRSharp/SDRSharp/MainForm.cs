@@ -7297,16 +7297,12 @@ namespace SDRSharp
 				{
 					text = "静噪 关";
 				}
-				else if (this._vfo.DetectorType == DetectorType.AM)
-				{
-					// AM 阈值是一格一分贝的线性刻度，整体平移 150：0 是负 150，100 是负 50。
-					// 概览里补上等效门限，用户才知道当前设置会掐掉多弱的信号，
-					// 不必为了听这个值去按 Shift 加 F3 或 F4 改一格再改回来。
-					// Ctrl+F2 的十八项原始清单仍念刻度值，那份是逐项核对用的。
-					text = "静噪 开，阈值 " + this.SquelchThreshold + "，约" + MainForm.FormatDecibels((float)(this.SquelchThreshold - 150));
-				}
 				else
 				{
+					// 只报 0 到 100 的刻度值，和 Ctrl+Shift+F3/F4 改阈值时的念法一致。
+					// 以前 AM 额外拼「约负 X 分贝」（刻度减 150，对应 AmDetector 内部的
+					// 20log10(包络) 门限），但那个刻度和频谱里播报的 dBFS（底噪、高出底噪）
+					// 不是同一把尺子，同一句话里并排念只会误导；换算关系保留在快捷键表。
 					text = "静噪 开，阈值 " + this.SquelchThreshold;
 				}
 				if (this._vfo.DetectorType == DetectorType.AM)
