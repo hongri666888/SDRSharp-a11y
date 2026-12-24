@@ -1070,7 +1070,7 @@ namespace SDRSharp
 			{
 				this._receiverDetached = false;
 				this._receiverProbeActive = false;
-				this.SpeakDeviceReconnect("接收已恢复");
+				this.SpeakDeviceReconnect("已恢复");
 			}
 		}
 

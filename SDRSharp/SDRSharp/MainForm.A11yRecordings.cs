@@ -82,7 +82,8 @@ namespace SDRSharp
 			if (count == 0)
 			{
 				// 空列表不进浏览状态：每个方向键都只能念“没有录音”，不如直接说下一步。
-				this._accessibilityAnnouncer.Announce("录音文件夹里还没有录音，按 Ctrl 加 R 开始录，按 Shift 加 R 打开文件夹", false);
+				// Shift+R 本来就能打开这个文件夹，用户就是按它进来的，不必再教一遍。
+				this._accessibilityAnnouncer.Announce("录音文件夹里还没有录音，按 Ctrl 加 R 开始录", false);
 				return;
 			}
 			this._recordingListActive = true;

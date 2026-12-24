@@ -685,8 +685,10 @@ namespace SDRSharp
 			string numberPart = text;
 			double multiplier = 1.0;
 			bool unitGiven = false;
-			string[] suffixes = new string[] { "khz", "mhz", "\u5343\u8d6b", "\u5146\u8d6b", "hz", "\u5343", "\u5146", "\u8d6b", "k", "m" };
-			double[] scales = new double[] { 1000.0, 1000000.0, 1000.0, 1000000.0, 1.0, 1000.0, 1000000.0, 1.0, 1000.0, 1000000.0 };
+			// 长后缀必须排在它的短后缀前面（吉赫兹在吉赫之前、千赫兹在千赫与赫兹之前），否则会被切短。
+			// 后排这几个是口语全称「赫兹」：用户说 118 兆赫兹 / 500 赫兹 时以前落不到任何后缀，直接报无法识别。
+			string[] suffixes = new string[] { "ghz", "khz", "mhz", "\u5343\u8d6b\u5179", "\u5146\u8d6b\u5179", "\u5409\u8d6b\u5179", "\u5343\u8d6b", "\u5146\u8d6b", "\u5409\u8d6b", "\u8d6b\u5179", "hz", "\u5343", "\u5146", "\u5409", "\u8d6b", "k", "m" };
+			double[] scales = new double[] { 1000000000.0, 1000.0, 1000000.0, 1000.0, 1000000.0, 1000000000.0, 1000.0, 1000000.0, 1000000000.0, 1.0, 1.0, 1000.0, 1000000.0, 1000000000.0, 1.0, 1000.0, 1000000.0 };
 			for (int i = 0; i < suffixes.Length; i++)
 			{
 				string suffix = suffixes[i];

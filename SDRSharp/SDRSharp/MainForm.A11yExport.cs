@@ -20,7 +20,7 @@ namespace SDRSharp
 			int count = this._signalListFrequencies.Length;
 			if (count <= 0)
 			{
-				this._accessibilityAnnouncer.Announce("信号列表是空的。按 F8 列出当前信号，或按 F9 扫描波段，再用 Ctrl 加 Shift 加 E 保存", false);
+				this._accessibilityAnnouncer.Announce("信号列表是空的。按 F8 列出信号，或按 F9 扫描波段", false);
 				return;
 			}
 			DateTime now = DateTime.Now;

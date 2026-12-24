@@ -412,8 +412,7 @@ namespace SDRSharp
 			{
 				return null;
 			}
-			string gainText = (gainTenthsDb / 10.0).ToString("0.#", CultureInfo.InvariantCulture).Replace(".", "点");
-			return "射频增益 " + gainText + " 分贝";
+			return "射频增益 " + MainForm.FormatGainTenthsDb(gainTenthsDb) + " 分贝";
 		}
 	}
 }

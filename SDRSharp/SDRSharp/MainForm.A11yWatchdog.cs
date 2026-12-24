@@ -22,7 +22,7 @@ namespace SDRSharp
 		/// <summary>静音持续多久才报。太短会和「换台瞬间静噪关一下」混在一起。</summary>
 		private const int WatchdogSilentMs = 2500;
 
-		/// <summary>「声音已恢复」需要持续有声这么久才报，防底噪偶尔越过门限被误判成恢复。</summary>
+		/// <summary>「已恢复」需要持续有声这么久才报，防底噪偶尔越过门限被误判成恢复。</summary>
 		private const int WatchdogRecoverMs = 1000;
 
 		private IqLivenessTap _iqLivenessTap;
@@ -204,7 +204,7 @@ namespace SDRSharp
 			{
 				this._watchdogState = state;
 				// 扫描/巡听接管会静默清掉「声音没了」态，这个 4→0 是接管造成的假恢复，
-				// 不是声音真的回来——否则每次按 F9 / Ctrl+F9 开巡听都会冒一句「声音已恢复」。
+				// 不是声音真的回来——否则每次按 F9 / Ctrl+F9 开巡听都会冒一句「已恢复」。
 				if (!(scanning && previousState == 4))
 				{
 					this.ReportWatchdogState(state, previousState, iqBlocks, audioBuffers);
@@ -245,17 +245,17 @@ namespace SDRSharp
 				case 1:
 					if (this.DeviceChangeHappenedAgo(MainForm.DeviceChangeWindowMs))
 					{
-						this._accessibilityAnnouncer.Announce("接收已停止，刚检测到设备变动，可能是接收设备被拔出，请检查 USB 连接后按开始重新启动", false);
+						this._accessibilityAnnouncer.Announce("接收已停止，可能接收设备被拔出，检查 USB 后按开始重新启动", false);
 					}
 					else
 					{
-						this._accessibilityAnnouncer.Announce("接收已停滞，信号和音频都没有数据，请按开始重新启动", false);
+						this._accessibilityAnnouncer.Announce("接收已停滞，按开始重新启动", false);
 					}
 					break;
 				case 2:
 					if (this.DeviceChangeHappenedAgo(MainForm.DeviceChangeWindowMs))
 					{
-						this._accessibilityAnnouncer.Announce("信号中断，刚检测到设备变动，可能是接收设备被拔出，请检查 USB 连接", false);
+						this._accessibilityAnnouncer.Announce("信号中断，可能接收设备被拔出，检查 USB 连接", false);
 					}
 					else
 					{
@@ -265,7 +265,7 @@ namespace SDRSharp
 				case 3:
 					if (this.DeviceChangeHappenedAgo(MainForm.DeviceChangeWindowMs))
 					{
-						this._accessibilityAnnouncer.Announce("音频输出中断，刚检测到设备变动，可能是输出设备被拔出，请检查输出设备", false);
+						this._accessibilityAnnouncer.Announce("音频输出中断，可能输出设备被拔出，检查输出设备", false);
 					}
 					else
 					{
@@ -275,12 +275,22 @@ namespace SDRSharp
 				case 4:
 					if (this.SilentAudioNeedsSpeech())
 					{
-						this._accessibilityAnnouncer.Announce("声音没了，接收还在；" + this.DescribeSilentAudioReason(), false);
+						// 静音是用户自己按出来的状态，长句「声音没了，接收还在；静音开着，按…取消静音」
+						// 复述的是谁都知道的事，只留一句「已静音」。其余情况（音量被压到零等）
+						// 用户看不出原因，才把音量与静噪状态报出来。
+						if (this._vfo != null && this._vfo.Muted)
+						{
+							this._accessibilityAnnouncer.Announce("已静音", false);
+						}
+						else
+						{
+							this._accessibilityAnnouncer.Announce("没有声音，" + this.DescribeSilentAudioReason(), false);
+						}
 					}
 					break;
 				default:
 					// 从静音里缓过来和从断流里缓过来不是一回事，别混成一句。
-					this._accessibilityAnnouncer.Announce(previousState == 4 ? "声音已恢复" : "接收已恢复", false);
+					this._accessibilityAnnouncer.Announce(previousState == 4 ? "已恢复" : "接收已恢复", false);
 					break;
 			}
 		}
@@ -306,13 +316,9 @@ namespace SDRSharp
 			return true;
 		}
 
-		/// <summary>把当时能压住声音的开关拼成一句，让用户不用猜。</summary>
+		/// <summary>把当时能压住声音的开关拼成一句，让用户不用猜。静音这一种在 state 4 单独念「已静音」。</summary>
 		private string DescribeSilentAudioReason()
 		{
-			if (this._vfo != null && this._vfo.Muted)
-			{
-				return "静音开着，按 Ctrl 加 Shift 加 M 取消静音";
-			}
 			string text = "音量 " + this.AudioGain;
 			if (this.useSquelchCheckBox != null && this.useSquelchCheckBox.Checked)
 			{

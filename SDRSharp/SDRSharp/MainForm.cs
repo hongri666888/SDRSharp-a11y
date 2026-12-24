@@ -430,24 +430,10 @@ namespace SDRSharp
 			0
 		};
 
-		private const long DefaultFrontEndFrequency = 103000000L;
-
 		// R820T2 调谐器只覆盖 24 到 1766 兆赫，低于这条线必须走直接采样（调谐器被旁路）。
 		// 插件里同一个阈值是 RtlSdrControllerDialog.AutomaticQuadratureThresholdHz，
 		// 两处必须一致，否则念出来的采样模式和设备实际用的会错开。
 		private const long RtlDirectSamplingThresholdHz = 24000000L;
-
-		private const int DefaultFrontEndSpectrumWidth = 250000;
-
-		private const float DefaultUsableSpectrumRatio = 0.9f;
-
-		private const double DefaultSoundCardSampleRate = 48000.0;
-
-		private const int FFTFrameQueueLength = 3;
-
-		private const int SpectrumAnalyzerInterval = 20;
-
-		private const int MaxLockTime = 300000;
 
 		private WindowType _fftWindowType;
 
@@ -6423,13 +6409,22 @@ namespace SDRSharp
 			this.GetEffectiveBandwidthRange(out minimum, out maximum);
 			// 精调按百分之一走，粗调十分之一。
 			double ratio = fine ? 0.01 : 0.1;
-			int delta = Math.Max(10, (int)Math.Round((double)current * ratio / 10.0) * 10);
-			// 千赫以上的带宽只播报、也只保存到 0.1 千赫（100 赫）。步长不对齐这个粒度时，
-			// 写进去的 8910 会被编辑框文本往返拉回 8900：念的数和存下的数分家，
-			// 到上限前一格还会原地打转（8990 反复被拉回 8900，永远报不出已达最大）。
+			int delta;
+			// 千赫以上的带宽只播报、也只保存到 0.1 千赫（100 赫），步长跟着对齐 100 赫：
+			// 步长不对齐这个粒度时，写进去的 8910 会被编辑框文本往返拉回 8900：
+			// 念的数和存下的数分家，到上限前一格还会原地打转（8990 反复被拉回 8900，永远报不出已达最大）。
+			// 这一段算式原样保留，和 1.8.53 及以前逐值一致，不碰千赫以上的手感。
 			if (current >= 1000)
 			{
+				delta = Math.Max(10, (int)Math.Round((double)current * ratio / 10.0) * 10);
 				delta = Math.Max(100, (int)Math.Round((double)delta / 100.0) * 100);
+			}
+			else
+			{
+				// 千赫以下（等幅报 100 到 2000 赫这类窄带）文本本来就精确到 1 赫，步长按 1 赫取即可：
+				// 以前硬凑 10 赫整，一百多赫一档精调粗调都是同一个 10 赫，五百赫时精调也只有 10 赫（2%），
+				// 精调的百分之一根本体现不出来。这里只改千赫以下，边界处不会跳档。
+				delta = Math.Max(1, (int)Math.Round((double)current * ratio));
 			}
 			int next = Math.Max(minimum, Math.Min(maximum, current + direction * delta));
 			if (next != current)
@@ -6576,6 +6571,12 @@ namespace SDRSharp
 			this._accessibilityAnnouncer.Announce(text, false);
 		}
 
+		/// <summary>射频增益（单位 0.1 分贝）的口语拼法：「12点5」。F2 状态与增益快捷键共用这一份。</summary>
+		private static string FormatGainTenthsDb(int gainTenthsDb)
+		{
+			return (gainTenthsDb / 10.0).ToString("0.#", CultureInfo.InvariantCulture).Replace(".", "点");
+		}
+
 		private void AdjustFrontendGain(int direction)
 		{
 			IFrontendGainControl gainControl = this._frontendController as IFrontendGainControl;
@@ -6596,7 +6597,7 @@ namespace SDRSharp
 				return;
 			}
 			this.SnapshotCurrentBandFrontendState();
-			string gainText = (gainTenthsDb / 10.0).ToString("0.#", CultureInfo.InvariantCulture).Replace(".", "点");
+			string gainText = MainForm.FormatGainTenthsDb(gainTenthsDb);
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("SHORTCUT GAIN dir=" + direction + " gain_db10=" + gainTenthsDb);
@@ -7485,14 +7486,24 @@ namespace SDRSharp
 			{
 				stringBuilder.Append("，").Append(rds);
 			}
-			stringBuilder.Append("，").Append(this.DescribeCurrentSignalStatus());
+			string signalStatus = this.DescribeCurrentSignalStatus();
 			// 底噪绝对电平（dBFS，与显示上限同一条刻度）：调射频增益时最直接的对照。
 			// 底噪离显示上限不足几分贝就是增益开过头，跟着「高出底噪 X 分贝」一起听，
 			// 才知道这个 X 是在多高的底噪上量出来的。
 			float noiseFloorDb = (this.spectrumAnalyzer != null) ? this.spectrumAnalyzer.GetNoiseFloorInDb() : float.NaN;
-			if (!float.IsNaN(noiseFloorDb))
+			if (signalStatus == MainForm.SignalMeterQuietVerdict && !float.IsNaN(noiseFloorDb))
 			{
+				// 这一格本来就在底噪上：状态词就是一个「底噪」，再拼「，底噪 X 分贝」
+				// 会念成「底噪，底噪 负38 分贝」（2026-12-24 22:28 日志实测）。合并成一句。
 				stringBuilder.Append("，底噪 ").Append(MainForm.FormatDecibels(noiseFloorDb));
+			}
+			else
+			{
+				stringBuilder.Append("，").Append(signalStatus);
+				if (!float.IsNaN(noiseFloorDb))
+				{
+					stringBuilder.Append("，底噪 ").Append(MainForm.FormatDecibels(noiseFloorDb));
+				}
 			}
 			double sampleRate = this.GetInputSampleRateForStatus();
 			if (sampleRate > 0.0)
@@ -7567,54 +7578,13 @@ namespace SDRSharp
 
 		private string DescribeCurrentSignalStatus()
 		{
-			// 每个分支只说自己，不再统一前缀「状态未知」——那句话不提供任何信息。
-			if (this._streamControl == null || !this._streamControl.IsPlaying)
+			// 取数这段与 F3 信号监视同一条路（TryReadTunedSignalLevel）：以前这里整段复制了一份，
+			// 两处各改各的迟早分家；现在只保留一句文案差别（F2 历来简写「不在显示范围内」）。
+			float level;
+			string reason;
+			if (!this.TryReadTunedSignalLevel(out level, out reason))
 			{
-				return "接收已停止";
-			}
-			if (this.spectrumAnalyzer == null || !this.spectrumAnalyzer.Visible || this.spectrumPanel == null || !this.spectrumPanel.Visible)
-			{
-				return "频谱未显示";
-			}
-			if ((DateTime.Now - this._lastSpectrumLevelUpdate).TotalMilliseconds > 1000.0)
-			{
-				return "数据未就绪";
-			}
-			int bins = this.spectrumAnalyzer.SpectrumBinCount;
-			if (bins <= 0)
-			{
-				return "数据未就绪";
-			}
-			int bandwidth = this.spectrumAnalyzer.DisplayedBandwidth;
-			if (bandwidth <= 0)
-			{
-				return "显示范围无效";
-			}
-			long left = this.spectrumAnalyzer.GetFrequencyAtBin(0);
-			long right = this.spectrumAnalyzer.GetFrequencyAtBin(bins - 1);
-			long frequency = this.vfoFrequencyEdit.Frequency;
-			if (frequency < left || frequency > right)
-			{
-				return "不在显示范围内";
-			}
-			int bin = (int)((frequency - left) * (long)bins / (long)bandwidth);
-			if (bin < 0)
-			{
-				bin = 0;
-			}
-			else if (bin >= bins)
-			{
-				bin = bins - 1;
-			}
-			float level = this.spectrumAnalyzer.GetLevelInDb(bin);
-			if (float.IsNaN(level))
-			{
-				return "读数无效";
-			}
-			float span = this.spectrumAnalyzer.GetSpectrumSpanInDb();
-			if (!float.IsNaN(span) && span < 2f)
-			{
-				return "频谱空白";
+				return (reason == "当前频率不在显示范围内") ? "不在显示范围内" : reason;
 			}
 			string verdict = this.DescribeLevel(level);
 			if (verdict == null)
@@ -7623,7 +7593,14 @@ namespace SDRSharp
 			}
 			// 判语与分贝的统一拼法在 DescribeLevelReading：只念一个「高出底噪」，
 			// 不再把绝对读数和相对量并排念出去。
-			return MainForm.DescribeLevelReading(verdict, level, this.spectrumAnalyzer.GetNoiseFloorInDb(), false);
+			string text = MainForm.DescribeLevelReading(verdict, level, this.spectrumAnalyzer.GetNoiseFloorInDb(), false);
+			// 电平顶到显示上限（与扫描的饱和判据同一条线：DisplayOffset 减 0.2 分贝）：
+			// 多半是射频增益开过头，整条包络被抬到撞顶。只在撞顶时补这半句，正常读数一个字不变。
+			if (level >= (float)this.spectrumAnalyzer.DisplayOffset - 0.2f)
+			{
+				text += "，顶到显示上限，可能饱和，可调低射频增益";
+			}
+			return text;
 		}
 
 		private double GetInputSampleRateForStatus()
@@ -7846,15 +7823,8 @@ namespace SDRSharp
 		/// <summary>频率步进不是带宽，保留原有精度，避免 6.25 千赫被误读成 6.3 千赫。</summary>
 		private static string FormatFrequencyStep(int hertz)
 		{
-			if (hertz < 1000)
-			{
-				return hertz + " 赫";
-			}
-			if (hertz < 1000000)
-			{
-				return MainForm.FormatScaledValue(hertz, 1000L, 3, "千赫");
-			}
-			return MainForm.FormatScaledValue(hertz, 1000000L, 6, "兆赫");
+			// 与波段上下限同一套拼法（同一份规则只留一处），这里只是保留原来的调用名。
+			return MainForm.FormatFrequencyForBand(hertz);
 		}
 
 		private static string FormatScaledValue(long value, long unit, int fractionDigits, string unitName)

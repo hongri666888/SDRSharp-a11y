@@ -53,7 +53,7 @@ namespace SDRSharp
 			// 反过来按守听键时会静默停掉监视：子集让位给超集，不会丢任何东西。
 			if (this._watchMode != 0)
 			{
-				this._accessibilityAnnouncer.Announce("守听已开启，信号监视和它用的判据一样，已忽略。按 Ctrl 加 Shift 加 X 切换守听", false);
+				this._accessibilityAnnouncer.Announce("守听已开启，已包含信号监视" + this.OnceHint("watch-covers-meter", "。按 Ctrl 加 Shift 加 X 切换守听"), false);
 				return;
 			}
 			if (this._signalMeterActive)
@@ -86,7 +86,7 @@ namespace SDRSharp
 			// 开场就把「有没有台」讲清楚：停在空频率上还要听一串强度数字是最没用的信息。
 			if (verdict == MainForm.SignalMeterQuietVerdict)
 			{
-				this._accessibilityAnnouncer.Announce("当前是底噪，这一格没有信号。开始监视，出现信号时播报", false);
+				this._accessibilityAnnouncer.Announce("当前是底噪，没有信号。开始监视，出现信号时播报", false);
 				return;
 			}
 			this._accessibilityAnnouncer.Announce(this.BuildSignalMeterText(level, verdict, false) + "。开始监视，强度变化时播报", false);

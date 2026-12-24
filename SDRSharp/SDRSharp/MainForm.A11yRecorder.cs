@@ -55,7 +55,7 @@ namespace SDRSharp
 				{
 					this._watchRecordByWatch = false;
 					this._watchMode = 1;
-					this._accessibilityAnnouncer.Announce("这段录音继续录，守听退回只看。再按 Ctrl 加 R 停止录音", false);
+					this._accessibilityAnnouncer.Announce("这段录音继续录，守听退回只看", false);
 					return;
 				}
 				this.StopRecordingAndAnnounce(null);
@@ -181,7 +181,7 @@ namespace SDRSharp
 				this._accessibilityAnnouncer.Announce("守听开始录音，" + this._accessibilityAnnouncer.FormatFrequency(frequency) + "，" + mode + "。信号消失会自动停止" + maxNote, false);
 				return;
 			}
-			this._accessibilityAnnouncer.Announce("开始录音，" + this._accessibilityAnnouncer.FormatFrequency(frequency) + "，" + mode + "。再按 Ctrl 加 R 停止" + maxNote, false);
+			this._accessibilityAnnouncer.Announce("开始录音，" + this._accessibilityAnnouncer.FormatFrequency(frequency) + "，" + mode + this.OnceHint("record-stop-key", "。再按 Ctrl 加 R 停止") + maxNote, false);
 		}
 
 		/// <summary>
