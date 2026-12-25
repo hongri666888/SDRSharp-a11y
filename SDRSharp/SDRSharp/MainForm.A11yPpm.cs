@@ -121,7 +121,7 @@ namespace SDRSharp
 			{
 				return text;
 			}
-			return text + ((now == 0) ? "，频率校正归零" : ("，频率校正 " + now + " ppm"));
+			return text + ((now == 0) ? "，频率校正归零" : ("，频率校正 " + MainForm.FormatPpmNumber(now) + " ppm"));
 		}
 
 		/// <summary>
@@ -135,7 +135,7 @@ namespace SDRSharp
 			int driverPpm = SDRSharp.Radio.Utils.GetIntSetting("rtl.frequencyCorrection", 0);
 			if (driverPpm != 0)
 			{
-				text += "。注意设备对话框里还设着 " + driverPpm + " ppm，两边会叠加，只该用一个";
+				text += "。注意设备对话框里还设着 " + MainForm.FormatPpmNumber(driverPpm) + " ppm，两边会叠加，只该用一个";
 			}
 			string hint = this.OnceHint("ppm-help", "。方向靠试：调完声音更差就按 Ctrl 加 Shift 加 V 往反方向走");
 			if (hint != null)
@@ -243,7 +243,7 @@ namespace SDRSharp
 					+ " band=" + this._activeBandIndex
 					+ " mode=" + ((this._vfo == null) ? "null" : this._vfo.DetectorType.ToString()));
 			}
-			return (value == 0) ? null : ("频率校正 " + value + " ppm");
+			return (value == 0) ? null : ("频率校正 " + MainForm.FormatPpmNumber(value) + " ppm");
 		}
 
 		/// <summary>
@@ -272,7 +272,20 @@ namespace SDRSharp
 			long frequency = this.Frequency;
 			long shift = (long)Math.Round((double)frequency * (double)Math.Abs(ppm) / 1000000.0);
 			string direction = (ppm > 0) ? "下压 " : "上抬 ";
-			return "频率校正 " + ppm + " ppm，硬件指令" + direction + MainForm.FormatPpmShift(shift);
+			return "频率校正 " + MainForm.FormatPpmNumber(ppm) + " ppm，硬件指令" + direction + MainForm.FormatPpmShift(shift);
+		}
+
+		/// <summary>
+		/// PPM 读数的念法：负号念成「负」，与 FormatDecibels、FormatFrequencyWith 同一口径。
+		/// 直接拼整数时 TTS 会把「-5」念成「杠五」或「减五」，听不清是正还是负。
+		/// </summary>
+		private static string FormatPpmNumber(int ppm)
+		{
+			if (ppm < 0)
+			{
+				return "负" + (-ppm);
+			}
+			return ppm.ToString();
 		}
 
 		private static string FormatPpmShift(long offsetHz)
@@ -293,7 +306,7 @@ namespace SDRSharp
 				}
 				return (tenth / 10L) + "点" + (tenth % 10L) + " 千赫";
 			}
-			return abs + " 赫兹";
+			return abs + " 赫";
 		}
 	}
 }

@@ -1068,7 +1068,7 @@ namespace SDRSharp.PanView
 
 		private bool UpdateFrequency(long f, FrequencyChangeSource source)
 		{
-			if (this._useSnap)
+			if (this._useSnap && this._stepSize > 0)
 			{
 				f = (long)((float)f + (float)(Math.Sign(f) * this._stepSize) * 0.5f) / this._stepSize * this._stepSize;
 			}
@@ -1118,7 +1118,7 @@ namespace SDRSharp.PanView
 			{
 				f = 0L;
 			}
-			if (this._useSnap)
+			if (this._useSnap && this._stepSize > 0)
 			{
 				f = (long)((float)f + (float)(Math.Sign(f) * this._stepSize) * 0.5f) / this._stepSize * this._stepSize;
 			}
@@ -1255,7 +1255,7 @@ namespace SDRSharp.PanView
 			{
 				this._snappedX = (float)e.X;
 				this._trackingFrequency = this.PointToFrequency((float)e.X);
-				if (this._useSnap)
+				if (this._useSnap && this._stepSize > 0)
 				{
 					this._trackingFrequency = (long)((float)this._trackingFrequency + (float)(Math.Sign(this._trackingFrequency) * this._stepSize) * 0.5f) / this._stepSize * this._stepSize;
 					this._snappedX = this.FrequencyToPoint(this._trackingFrequency);

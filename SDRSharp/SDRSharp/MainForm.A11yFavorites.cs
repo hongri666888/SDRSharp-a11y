@@ -1,6 +1,8 @@
 using SDRSharp.Radio;
 using System;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Windows.Forms;
 
@@ -16,6 +18,18 @@ namespace SDRSharp
 
 		/// <summary>收藏列表里的光标位置，始终指向 _favoriteStations 的下标。</summary>
 		private int _favoriteListCursor;
+
+		/// <summary>
+		/// 收藏列表的排序方式（1.8.59）。默认按频率升序，与收藏文件的顺序、逗号句号的跳转顺序一致；
+		/// 按名字时没起名的排最后。只影响内存里这张表的顺序，退出列表即复位成按频率。
+		/// </summary>
+		private enum FavoriteSort
+		{
+			Frequency,
+			Name
+		}
+
+		private MainForm.FavoriteSort _favoriteSort = MainForm.FavoriteSort.Frequency;
 
 		/// <summary>
 		/// F5：把已收藏的电台列成一个可浏览的清单。
@@ -81,7 +95,7 @@ namespace SDRSharp
 			StringBuilder stringBuilder = new StringBuilder();
 			// 光标文案本身就带“第 N 个，共 M 个”，开头不再重复一遍总数。
 			stringBuilder.Append("收藏列表，").Append(this.BuildFavoriteListCursorText());
-			stringBuilder.Append(this.OnceHint("favorite-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，Delete 删除这一条，N 起名字，F1 听快捷键，Escape 退出"));
+			stringBuilder.Append(this.OnceHint("favorite-list", "。上下键浏览，Home 和 End 到两端，空格调到此处，Delete 删除这一条，N 起名字，L 切换排序，E 导出，I 导入，F1 听快捷键，Escape 退出"));
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
@@ -98,6 +112,13 @@ namespace SDRSharp
 			}
 			this._favoriteListActive = false;
 			this._favoriteListCursor = 0;
+			// 退出即复位成按频率：Ctrl 加 Shift 加逗号句号按频率找下一个台，靠的就是这个顺序；
+			// 留着按名字的序，跳转会在名字序里找「比当前大的第一个」，跳到哪儿就不确定了。
+			if (this._favoriteSort != MainForm.FavoriteSort.Frequency)
+			{
+				this._favoriteSort = MainForm.FavoriteSort.Frequency;
+				this.SortFavoriteStations();
+			}
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
 				this._accessibilityAnnouncer.Diag("FAVORITE LIST close count=" + this._favoriteStations.Count);
@@ -345,6 +366,246 @@ namespace SDRSharp
 				? ("已命名，" + this.BuildFavoriteListCursorText())
 				: ("已命名 " + shown + " 为 " + name + "，共 " + this._favoriteStations.Count + " 个");
 			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		/// <summary>
+		/// 按当前排序方式重排内存里的收藏。按频率走老的 SortFavoriteStations（加载、跳转同一套）；
+		/// 按名字时用当前区域性比（中文按读音），没起名的排最后，同名再按频率定先后。
+		/// 频率是唯一键，怎么排都不丢条目；写盘时按这个顺序写，下次启动加载仍会按频率重排。
+		/// </summary>
+		private void ApplyFavoriteSort()
+		{
+			if (this._favoriteSort == MainForm.FavoriteSort.Frequency)
+			{
+				this.SortFavoriteStations();
+				return;
+			}
+			this._favoriteStations.Sort(delegate(MainForm.FavoriteStation left, MainForm.FavoriteStation right)
+			{
+				bool leftNamed = !string.IsNullOrEmpty(left.Name);
+				bool rightNamed = !string.IsNullOrEmpty(right.Name);
+				if (leftNamed != rightNamed)
+				{
+					return leftNamed ? -1 : 1;
+				}
+				if (leftNamed)
+				{
+					int byName = string.Compare(left.Name, right.Name, StringComparison.CurrentCulture);
+					if (byName != 0)
+					{
+						return byName;
+					}
+				}
+				return left.Frequency.CompareTo(right.Frequency);
+			});
+		}
+
+		/// <summary>
+		/// L：在按频率和按名字之间切换收藏列表的排序。只重排这张表，不动收藏内容；
+		/// 光标跟着刚才指着的那一条走，免得切换之后「第 3 个」悄悄换成了别的台。
+		/// </summary>
+		private void ToggleFavoriteListSort()
+		{
+			int count = this._favoriteStations.Count;
+			if (count == 0)
+			{
+				this._accessibilityAnnouncer.Announce("收藏列表已空", false);
+				return;
+			}
+			if (this._favoriteListCursor < 0 || this._favoriteListCursor >= count)
+			{
+				this._favoriteListCursor = 0;
+			}
+			long keepFrequency = this._favoriteStations[this._favoriteListCursor].Frequency;
+			this._favoriteSort = (this._favoriteSort == MainForm.FavoriteSort.Frequency) ? MainForm.FavoriteSort.Name : MainForm.FavoriteSort.Frequency;
+			this.ApplyFavoriteSort();
+			int index = this.FindFavoriteIndex(keepFrequency);
+			this._favoriteListCursor = (index >= 0) ? index : 0;
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("FAVORITE LIST sort=" + ((this._favoriteSort == MainForm.FavoriteSort.Name) ? "name" : "frequency")
+					+ " count=" + count + " cursor=" + (this._favoriteListCursor + 1));
+			}
+			string order = (this._favoriteSort == MainForm.FavoriteSort.Name) ? "已按名字排序" : "已按频率排序，从低到高";
+			this._accessibilityAnnouncer.Announce(order + "，" + this.BuildFavoriteListCursorText(), false);
+		}
+
+		/// <summary>
+		/// E：把当前全部收藏导出成一个文本文件，放在收藏电台文件夹里，文件名带时分秒。
+		/// 格式与收藏电台.txt 相同（一行一条，井号开头的行是说明），可以按 I 直接导进来，
+		/// 也可以改名成收藏电台.txt 整体替换。同一秒内连按不覆盖（MakeUniqueFilePath）。
+		/// </summary>
+		private void ExportFavoriteStationsForKeyboard()
+		{
+			int count = this._favoriteStations.Count;
+			if (count == 0)
+			{
+				this._accessibilityAnnouncer.Announce("收藏列表是空的，没有可以导出的", false);
+				return;
+			}
+			DateTime now = DateTime.Now;
+			string folder = this.ResolveFavoriteFolder();
+			string path = Path.Combine(folder, "收藏-导出-" + now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt");
+			path = MainForm.MakeUniqueFilePath(path);
+			try
+			{
+				Directory.CreateDirectory(folder);
+				// 无 BOM：与收藏电台.txt 同一种写法，记事本和本程序的导入都认。
+				File.WriteAllText(path, this.BuildFavoriteStationsExportText(now), new UTF8Encoding(false));
+			}
+			catch (Exception ex)
+			{
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("FAVORITE EXPORT fail path=" + path + " ex=" + ex.GetType().Name + " msg=" + ex.Message);
+				}
+				this._accessibilityAnnouncer.Announce("导出失败，写不进收藏电台文件夹", false);
+				return;
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("FAVORITE EXPORT ok path=" + path + " count=" + count);
+			}
+			string where = this.OnceHint("favorite-export-path", "，在收藏电台文件夹里");
+			this._accessibilityAnnouncer.Announce("已导出 " + count + " 条收藏" + where, false);
+		}
+
+		/// <summary>导出文件正文：三行井号说明，再每条一行，行格式与收藏文件逐字相同。</summary>
+		private string BuildFavoriteStationsExportText(DateTime now)
+		{
+			StringBuilder builder = new StringBuilder();
+			builder.Append("# SDR# 收藏电台导出\r\n");
+			builder.Append("# 每行一个收藏，格式是 频率:解调模式:设置快照:台名。在收藏列表里按 I 可以直接导入，改名成收藏电台.txt 也能整体替换。\r\n");
+			builder.Append("# 导出时间：").Append(now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
+				.Append("，条数：").Append(this._favoriteStations.Count).Append("\r\n");
+			for (int i = 0; i < this._favoriteStations.Count; i++)
+			{
+				builder.Append(MainForm.FormatFavoriteStationLine(this._favoriteStations[i])).Append("\r\n");
+			}
+			return builder.ToString();
+		}
+
+		/// <summary>
+		/// I：从文本文件导入收藏。弹系统文件选择框选一个文本文件（本程序导出的、
+		/// 别的电脑上的收藏电台.txt 都行）。频率是唯一键：已有的频率按导入件更新模式与设置
+		/// （导入件没带模式的保持原样），导入件没写名字的保留原来的名字；没有的频率新增。
+		/// 导入后按当前排序重排并写盘。读不出、认不出、选空都不改任何东西，只说明一句。
+		/// </summary>
+		private void ImportFavoriteStationsForKeyboard()
+		{
+			if (this._favoritesLoadFailed)
+			{
+				// 收藏文件那次没读出来，内存里的表是空的；这时合并进来再写盘，等于用导入件盖掉原收藏。
+				this._accessibilityAnnouncer.Announce("收藏文件这次没读出来，先不导入，免得把原来的收藏盖掉", false);
+				return;
+			}
+			string fileName;
+			using (OpenFileDialog dialog = new OpenFileDialog())
+			{
+				dialog.Title = "选择要导入的收藏文件";
+				dialog.Filter = "收藏文本 (*.txt)|*.txt|所有文件 (*.*)|*.*";
+				string folder = this.ResolveFavoriteFolder();
+				if (Directory.Exists(folder))
+				{
+					dialog.InitialDirectory = folder;
+				}
+				if (dialog.ShowDialog(this) != DialogResult.OK)
+				{
+					this._accessibilityAnnouncer.Announce("已取消导入", false);
+					return;
+				}
+				fileName = dialog.FileName;
+			}
+			string text;
+			try
+			{
+				using (FileStream stream = new FileStream(fileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+				using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true))
+				{
+					text = reader.ReadToEnd();
+				}
+			}
+			catch (Exception ex)
+			{
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("FAVORITE IMPORT read fail path=" + fileName + " ex=" + ex.GetType().Name + " msg=" + ex.Message);
+				}
+				this._accessibilityAnnouncer.Announce("读不出这个文件，收藏没有改动", false);
+				return;
+			}
+			long keepFrequency = -1L;
+			if (this._favoriteListActive && this._favoriteListCursor >= 0 && this._favoriteListCursor < this._favoriteStations.Count)
+			{
+				keepFrequency = this._favoriteStations[this._favoriteListCursor].Frequency;
+			}
+			string[] array = MainForm.SplitFavoriteEntries(text);
+			int added = 0;
+			int updated = 0;
+			int skipped = 0;
+			for (int i = 0; i < array.Length; i++)
+			{
+				MainForm.FavoriteStation incoming;
+				if (!MainForm.TryParseFavoriteEntry(array[i], out incoming))
+				{
+					skipped++;
+					continue;
+				}
+				int existingIndex = this.FindFavoriteIndex(incoming.Frequency);
+				if (existingIndex >= 0)
+				{
+					MainForm.FavoriteStation merged = this._favoriteStations[existingIndex];
+					if (incoming.HasMode)
+					{
+						merged.Mode = incoming.Mode;
+						merged.HasMode = true;
+						merged.State = incoming.State;
+					}
+					if (!string.IsNullOrEmpty(incoming.Name))
+					{
+						merged.Name = incoming.Name;
+					}
+					this._favoriteStations[existingIndex] = merged;
+					updated++;
+				}
+				else
+				{
+					this._favoriteStations.Add(incoming);
+					added++;
+				}
+			}
+			if (added == 0 && updated == 0)
+			{
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("FAVORITE IMPORT empty path=" + fileName + " skipped=" + skipped);
+				}
+				this._accessibilityAnnouncer.Announce("文件里没有能认出来的收藏，什么都没改", false);
+				return;
+			}
+			this.ApplyFavoriteSort();
+			this.SaveFavoriteStations();
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("FAVORITE IMPORT ok path=" + fileName + " added=" + added + " updated=" + updated
+					+ " skipped=" + skipped + " count=" + this._favoriteStations.Count);
+			}
+			if (this._favoriteListActive)
+			{
+				int keepIndex = (keepFrequency > 0L) ? this.FindFavoriteIndex(keepFrequency) : -1;
+				this._favoriteListCursor = (keepIndex >= 0) ? keepIndex : 0;
+			}
+			string summary = "已导入 " + (added + updated) + " 条，新增 " + added + " 条，更新 " + updated + " 条";
+			if (skipped > 0)
+			{
+				summary += "，跳过 " + skipped + " 行认不出的";
+			}
+			summary += "，现在共 " + this._favoriteStations.Count + " 个";
+			if (this._favoriteListActive && this._favoriteStations.Count > 0)
+			{
+				summary += "，" + this.BuildFavoriteListCursorText();
+			}
+			this._accessibilityAnnouncer.Announce(summary, false);
 		}
 	}
 

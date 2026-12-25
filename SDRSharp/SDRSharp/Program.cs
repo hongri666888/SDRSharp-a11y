@@ -35,6 +35,12 @@ namespace SDRSharp
 			DSPThreadPool.Initialize();
 			Control.CheckForIllegalCrossThreadCalls = false;
 			Application.EnableVisualStyles();
+			// 界面线程上的未处理异常自己接住：
+			// 默认会弹 WinForms 的「应用程序中发生了未经处理的异常…继续/退出」模态框，
+			// 读屏用户看不见也按不对，一点「退出」整个会话就没了，事后还查不到堆栈。
+			// 这里先落日志（TestLogs\crash.txt 带完整堆栈），再念一句，程序继续跑。
+			Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+			Application.ThreadException += Program.Application_ThreadException;
 			Application.Run(new MainForm());
 			if (Environment.OSVersion.Platform == PlatformID.Win32Windows || Environment.OSVersion.Platform == PlatformID.Win32NT)
 			{
@@ -46,21 +52,41 @@ namespace SDRSharp
 
 		private static void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)
 		{
-			Exception ex = (Exception)e.ExceptionObject;
-			StackTrace stackTrace = new StackTrace(ex);
-			StringBuilder stringBuilder = new StringBuilder();
-			StackFrame[] frames = stackTrace.GetFrames();
-			foreach (StackFrame stackFrame in frames)
+			Program.WriteCrashReport("后台线程", e.ExceptionObject as Exception);
+		}
+
+		/// <summary>
+		/// 界面线程未处理异常（1.8.59 起）：记日志 + 念一句，不弹模态框、不退出进程。
+		/// 只接得住界面线程；后台线程仍走 CurrentDomain_UnhandledException。
+		/// </summary>
+		private static void Application_ThreadException(object sender, ThreadExceptionEventArgs e)
+		{
+			Program.WriteCrashReport("界面线程", e.Exception);
+			try
 			{
-				stringBuilder.AppendLine("at " + stackFrame.GetMethod().Module.Name + "." + stackFrame.GetMethod().ReflectedType.Name + "." + stackFrame.GetMethod().Name + "  (IL offset: 0x" + stackFrame.GetILOffset().ToString("x") + ")");
+				ZdsrSpeech.Speak("程序内部出了一次错，已经写进崩溃日志，继续运行", true);
 			}
-			// 固定写到程序目录的 TestLogs：从快捷方式启动时工作目录不一定是程序目录，
-			// 用相对路径会把 crash.txt 落在别处，事后找不到。
+			catch (Exception)
+			{
+			}
+		}
+
+		/// <summary>
+		/// 把异常完整写进程序目录的 TestLogs\crash.txt：时间、来源、异常全名、消息、堆栈、内部异常。
+		/// 追加写，不覆盖上一次——连着崩两次时，第一次的记录才是现场。
+		/// 用程序目录而不是相对路径：从快捷方式启动时工作目录不一定是程序目录。
+		/// </summary>
+		internal static void WriteCrashReport(string source, Exception exception)
+		{
 			try
 			{
 				string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestLogs");
 				Directory.CreateDirectory(folder);
-				File.WriteAllText(Path.Combine(folder, "crash.txt"), ex.Message + Environment.NewLine + stringBuilder);
+				StringBuilder text = new StringBuilder();
+				text.Append("==== ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff")).Append(" [").Append(source).AppendLine("] ====");
+				text.AppendLine((exception == null) ? "(exception == null)" : exception.ToString());
+				text.AppendLine();
+				File.AppendAllText(Path.Combine(folder, "crash.txt"), text.ToString(), new UTF8Encoding(false));
 			}
 			catch (Exception)
 			{

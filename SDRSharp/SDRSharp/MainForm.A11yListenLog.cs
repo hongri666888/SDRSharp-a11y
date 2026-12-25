@@ -330,7 +330,9 @@ namespace SDRSharp
 				if (int.TryParse(parts[0].Substring(space + 1, 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out hour)
 					&& int.TryParse(parts[0].Substring(space + 4, 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out minute))
 				{
-					timeText = hour + " 点 " + minute + " 分";
+					// 分钟补零：5 分念成「9 点 05 分」，不补零就成了「九点五分」，
+					// 听着像九点一刻。与录音列表（15点09分）同一口径。
+					timeText = hour + " 点 " + minute.ToString("00", CultureInfo.InvariantCulture) + " 分";
 				}
 			}
 			long frequency;

@@ -530,6 +530,12 @@ namespace SDRSharp
 
 		private const string FavoriteStationsSettingKey = "favoriteStations";
 
+		// 状态播报的详略档：A11y.StatusDetail 写 brief 走简版，缺省或其它值一律走详版。
+		// Ctrl+Shift+1 切换并立即写回配置；详版是默认，保证原来的 F2 一个字不变。
+		private const string StatusDetailSettingKey = "A11y.StatusDetail";
+
+		private bool _statusDetailBrief;
+
 		/// <summary>
 		/// 每个隐藏波段保存自己的解调模式和完整参数快照。
 		/// 与按解调模式共享的 _modeStates 分开，避免在 2 米波段调整 NFM 后
@@ -3406,10 +3412,29 @@ namespace SDRSharp
 		// 8 分贝约为瀑布图上刚能看见一条线，25 分贝是广播级强信号。
 		// 现场可调：门槛是最需要边听边试的量，硬编码一次就要重编译一轮。
 		// 改 A11y.WeakSignalDb 后重启程序生效，不必重新编译。
-		private static readonly float WeakSignalDb = Utils.GetIntSetting("A11y.WeakSignalDb", 8);
+		// 1.8.59 起不再是 readonly：Ctrl+Shift+7 / 8 现场减一 / 加一，立刻生效并写回配置，
+		// 扫描、信号列表、巡听、电平分级读的都是这两个字段，改一处全场跟着走。
+		private static float WeakSignalDb = Utils.GetIntSetting("A11y.WeakSignalDb", 8);
 
 		// 同上：A11y.StrongSignalDb 可现场改，默认 25。
-		private static readonly float StrongSignalDb = Utils.GetIntSetting("A11y.StrongSignalDb", 25);
+		private static float StrongSignalDb = Utils.GetIntSetting("A11y.StrongSignalDb", 25);
+
+		// 现场可调的范围：低于 2 分贝会把底噪毛刺当信号，高于 30 分贝正常电台也会被漏掉。
+		private const int WeakSignalDbMin = 2;
+
+		private const int WeakSignalDbMax = 30;
+
+		// 强信号门槛与弱门限的固定差值（默认 8 与 25）。按键只调弱门限，强门槛跟着平移，
+		// 不会出现「强」比「弱」还低的倒挂分级。
+		private const int StrongSignalDbGap = 17;
+
+		// 门限撞墙播报防抖，与滤波器阶数、PPM 同一套：按住键时系统每 30 毫秒补发一次，
+		// 同方向 800 毫秒内的重复撞墙不再出声。
+		private const int ThresholdWallRepeatMs = 800;
+
+		private string _thresholdWallKey;
+
+		private DateTime _thresholdWallAt;
 
 		// 全局按键过滤器：在焦点控件处理之前截获频谱区／瀑布区按键。
 		private MainForm.SpectrumKeyFilter _spectrumKeyFilter;
@@ -3915,6 +3940,38 @@ namespace SDRSharp
 								this._owner.RemoveFavoriteListCursor();
 							}
 							break;
+						// 1.8.59：列表内三个裸键。L 只重排这张表（裸 L 本来也没有用途）；
+						// E 导出、I 导入取 Export / Import，带修饰键的一概交回全局处理。
+						case Keys.L:
+							if (ctrl || shift || alt)
+							{
+								favoriteListHandled = false;
+							}
+							else
+							{
+								this._owner.ToggleFavoriteListSort();
+							}
+							break;
+						case Keys.E:
+							if (ctrl || shift || alt)
+							{
+								favoriteListHandled = false;
+							}
+							else
+							{
+								this._owner.ExportFavoriteStationsForKeyboard();
+							}
+							break;
+						case Keys.I:
+							if (ctrl || shift || alt)
+							{
+								favoriteListHandled = false;
+							}
+							else
+							{
+								this._owner.ImportFavoriteStationsForKeyboard();
+							}
+							break;
 						case Keys.Escape:
 							this._owner.ExitFavoriteList();
 							break;
@@ -4362,6 +4419,20 @@ namespace SDRSharp
 					case Keys.D9:
 					case Keys.NumPad9:
 						this.StartDataCleanupMenu();
+						return true;
+					// 状态播报详略（1.8.59）：1 取"一档"，在详版和简版之间切换，写回配置。
+					case Keys.D1:
+					case Keys.NumPad1:
+						this.ToggleStatusDetailForKeyboard();
+						return true;
+					// 扫描门限（1.8.59）：7 减一更灵敏、8 加一更严格，立刻生效并写回配置。
+					case Keys.D7:
+					case Keys.NumPad7:
+						this.AdjustScanThresholdForKeyboard(-1);
+						return true;
+					case Keys.D8:
+					case Keys.NumPad8:
+						this.AdjustScanThresholdForKeyboard(1);
 						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
@@ -5664,18 +5735,12 @@ namespace SDRSharp
 			string[] array = MainForm.SplitFavoriteEntries(text);
 			for (int i = 0; i < array.Length; i++)
 			{
-				string entry = array[i].Trim();
-				if (entry.Length == 0)
+				MainForm.FavoriteStation station;
+				if (!MainForm.TryParseFavoriteEntry(array[i], out station))
 				{
 					continue;
 				}
-				string[] parts = entry.Split(':');
-				long frequency;
-				if (!long.TryParse(parts[0].Trim(), out frequency) || frequency <= 0L)
-				{
-					continue;
-				}
-				int duplicateIndex = this.FindFavoriteIndex(frequency);
+				int duplicateIndex = this.FindFavoriteIndex(station.Frequency);
 				if (duplicateIndex >= 0)
 				{
 					// 同一频率出现多条时按「覆盖」处理：后面的覆盖前面的。
@@ -5684,33 +5749,54 @@ namespace SDRSharp
 					// 让后面的赢是因为配置文件按顺序写入，越靠后越新。
 					this._favoriteStations.RemoveAt(duplicateIndex);
 				}
-				MainForm.FavoriteStation station = default(MainForm.FavoriteStation);
-				station.Frequency = frequency;
-				station.Mode = DetectorType.NFM;
-				station.HasMode = false;
-				if (parts.Length > 1)
-				{
-					DetectorType mode;
-					string token = parts[1].Trim();
-					if (token.Length > 0 && Enum.TryParse<DetectorType>(token, true, out mode) && Enum.IsDefined(typeof(DetectorType), mode))
-					{
-						station.Mode = mode;
-						station.HasMode = true;
-					}
-				}
-				if (parts.Length > 2)
-				{
-					station.State = MainForm.ParseFavoriteState(parts[2], station.Mode);
-				}
-				// 台名固定取第 4 段。正常写入的名字不可能带冒号（输入时已拦下），
-				// 手改带冒号也只会被截到第一个冒号之前，不至于让整行读不出来。
-				if (parts.Length > 3)
-				{
-					station.Name = MainForm.SanitizeFavoriteName(parts[3]);
-				}
 				this._favoriteStations.Add(station);
 			}
 			this.SortFavoriteStations();
+		}
+
+		/// <summary>
+		/// 解析一行收藏：频率:模式:设置:台名。只写频率、只写频率加模式的旧行也认，
+		/// 缺什么按缺省处理；频率读不出或不是正数就返回 false，调用方跳过这一行。
+		/// 加载收藏和导入收藏共用这一份，两边的认法才不会分叉。
+		/// </summary>
+		private static bool TryParseFavoriteEntry(string entry, out MainForm.FavoriteStation station)
+		{
+			station = default(MainForm.FavoriteStation);
+			entry = (entry == null) ? string.Empty : entry.Trim();
+			if (entry.Length == 0)
+			{
+				return false;
+			}
+			string[] parts = entry.Split(':');
+			long frequency;
+			if (!long.TryParse(parts[0].Trim(), out frequency) || frequency <= 0L)
+			{
+				return false;
+			}
+			station.Frequency = frequency;
+			station.Mode = DetectorType.NFM;
+			station.HasMode = false;
+			if (parts.Length > 1)
+			{
+				DetectorType mode;
+				string token = parts[1].Trim();
+				if (token.Length > 0 && Enum.TryParse<DetectorType>(token, true, out mode) && Enum.IsDefined(typeof(DetectorType), mode))
+				{
+					station.Mode = mode;
+					station.HasMode = true;
+				}
+			}
+			if (parts.Length > 2)
+			{
+				station.State = MainForm.ParseFavoriteState(parts[2], station.Mode);
+			}
+			// 台名固定取第 4 段。正常写入的名字不可能带冒号（输入时已拦下），
+			// 手改带冒号也只会被截到第一个冒号之前，不至于让整行读不出来。
+			if (parts.Length > 3)
+			{
+				station.Name = MainForm.SanitizeFavoriteName(parts[3]);
+			}
+			return true;
 		}
 
 		/// <summary>
@@ -5936,38 +6022,7 @@ namespace SDRSharp
 			string[] array = new string[this._favoriteStations.Count];
 			for (int i = 0; i < this._favoriteStations.Count; i++)
 			{
-				MainForm.FavoriteStation station = this._favoriteStations[i];
-				string text = station.Frequency.ToString();
-				if (station.HasMode)
-				{
-					text += ":" + station.Mode.ToString();
-					string stateText = MainForm.FormatFavoriteState(station.State);
-					if (stateText != null)
-					{
-						text += ":" + stateText;
-					}
-				}
-				// 台名接在第 4 段：缺的段用冒号补齐，读回时按位置取，
-				// 不需要额外标记「这条有没有名字」。名字为空就一个字都不多写，
-				// 没起过名的收藏行保持原来的三段形状。
-				if (!string.IsNullOrEmpty(station.Name))
-				{
-					int segments = 1;
-					for (int c = 0; c < text.Length; c++)
-					{
-						if (text[c] == ':')
-						{
-							segments++;
-						}
-					}
-					while (segments < 4)
-					{
-						text += ":";
-						segments++;
-					}
-					text += station.Name;
-				}
-				array[i] = text;
+				array[i] = MainForm.FormatFavoriteStationLine(this._favoriteStations[i]);
 			}
 			if (this.WriteFavoriteStationsText(string.Join("\n", array)))
 			{
@@ -5977,6 +6032,44 @@ namespace SDRSharp
 			{
 				this._accessibilityAnnouncer.Announce("收藏已改，但保存到收藏电台文件失败，重启后可能丢失", false);
 			}
+		}
+
+		/// <summary>
+		/// 一条收藏写成文件里的一行：频率:模式:设置:台名。台名接在第 4 段，
+		/// 缺的段用冒号补齐，读回时按位置取；名字为空就一个字都不多写，
+		/// 没起过名的收藏行保持原来的三段形状。存盘与导出共用这一份。
+		/// </summary>
+		private static string FormatFavoriteStationLine(MainForm.FavoriteStation station)
+		{
+			StringBuilder text = new StringBuilder();
+			text.Append(station.Frequency.ToString());
+			if (station.HasMode)
+			{
+				text.Append(':').Append(station.Mode.ToString());
+				string stateText = MainForm.FormatFavoriteState(station.State);
+				if (stateText != null)
+				{
+					text.Append(':').Append(stateText);
+				}
+			}
+			if (!string.IsNullOrEmpty(station.Name))
+			{
+				int segments = 1;
+				for (int c = 0; c < text.Length; c++)
+				{
+					if (text[c] == ':')
+					{
+						segments++;
+					}
+				}
+				while (segments < 4)
+				{
+					text.Append(':');
+					segments++;
+				}
+				text.Append(station.Name);
+			}
+			return text.ToString();
 		}
 
 		/// <summary>比较两份设置快照是否完全一致；任一方为空都算不一致。</summary>
@@ -6134,7 +6227,9 @@ namespace SDRSharp
 			station.State = state;
 			station.Name = string.Empty;
 			this._favoriteStations.Add(station);
-			this.SortFavoriteStations();
+			// 按收藏列表当前的排序方式重排（默认按频率），不是无条件按频率：
+			// 列表里按名字排着又收藏了一个新台时，不能让整张表突然跳回频率序。
+			this.ApplyFavoriteSort();
 			this.SaveFavoriteStations();
 			if (this._accessibilityAnnouncer.DiagEnabled)
 			{
@@ -7396,7 +7491,7 @@ namespace SDRSharp
 			// 频偏也是这一格的一部分，不念出来就等于"完整参数"缺了一项。
 			// 旧快照没有第 19 项时退回当前实际在用的值，不念一个假的 0。
 			int detailPpm = (state.Length > 18) ? state[18] : this._ppmCorrection;
-			stringBuilder.Append("，频率校正 ").Append((detailPpm == 0) ? "0，未启用" : (detailPpm + " ppm"));
+			stringBuilder.Append("，频率校正 ").Append((detailPpm == 0) ? "0，未启用" : (MainForm.FormatPpmNumber(detailPpm) + " ppm"));
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
 		}
 
@@ -7446,6 +7541,22 @@ namespace SDRSharp
 			}
 			int bandwidth = (this._vfo != null) ? this._vfo.Bandwidth : (int)this.filterBandwidthNumericUpDown.Value;
 			stringBuilder.Append("，带宽 ").Append(MainForm.FormatBandwidth(bandwidth));
+			if (this._statusDetailBrief)
+			{
+				// 简版到此为止：只念频率、波段、模式、带宽。停止和静音比参数更要紧，
+				// 这两个状态照旧补在末尾，不因为选了简版就听不出来没声音。
+				bool briefPlaying = this._streamControl != null && this._streamControl.IsPlaying;
+				if (!briefPlaying)
+				{
+					stringBuilder.Append("，已停止");
+				}
+				else if (this._vfo != null && this._vfo.Muted)
+				{
+					stringBuilder.Append("，已静音");
+				}
+				this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+				return;
+			}
 			string modeKeyParameters = this.DescribeModeKeyParameters();
 			if (!string.IsNullOrEmpty(modeKeyParameters))
 			{
@@ -7508,6 +7619,114 @@ namespace SDRSharp
 			}
 			stringBuilder.Append("，调谐方式 ").Append(this.DescribeTuningStyle());
 			this._accessibilityAnnouncer.Announce(stringBuilder.ToString(), false);
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+1：在详版和简版之间切换 F2 状态播报。
+		/// 详版念全部；简版只念频率、波段、模式、带宽，外带停止和静音两个要紧状态。
+		/// 写进配置，重启后保留；Ctrl+Shift+F2 的完整参数永远是全量，不受这一档影响。
+		/// </summary>
+		private void ToggleStatusDetailForKeyboard()
+		{
+			this._statusDetailBrief = !this._statusDetailBrief;
+			bool persistFailed = false;
+			try
+			{
+				Utils.SaveSetting(MainForm.StatusDetailSettingKey, this._statusDetailBrief ? "brief" : "full");
+			}
+			catch (Exception ex)
+			{
+				persistFailed = true;
+				this._accessibilityAnnouncer.Diag("STATUS DETAIL save failed " + ex.GetType().Name + ": " + ex.Message);
+			}
+			string text = this._statusDetailBrief
+				? "状态播报简版，只念频率、波段、模式、带宽"
+				: "状态播报详版，念全部参数";
+			if (persistFailed)
+			{
+				text += "，这个设置没能存下来，重启会还原";
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT STATUS DETAIL brief=" + (this._statusDetailBrief ? "1" : "0"));
+			}
+			this._accessibilityAnnouncer.Announce(text, false);
+		}
+
+		/// <summary>
+		/// Ctrl+Shift+7 / 8：扫描门限减一 / 加一。门限就是「高出底噪多少分贝算有信号」，
+		/// 扫描、信号列表、巡听、电平分级、信号监视共用这一个数，改完立刻生效不用重启。
+		/// 减小更灵敏、更容易收到弱台也更容易把杂散当信号；增大更严格、只留强台。
+		/// 同时写回 A11y.WeakSignalDb 与 A11y.StrongSignalDb，下次启动还是这一对值。
+		/// </summary>
+		private void AdjustScanThresholdForKeyboard(int direction)
+		{
+			int current = (int)MainForm.WeakSignalDb;
+			int next = current + direction;
+			if (next < MainForm.WeakSignalDbMin)
+			{
+				next = MainForm.WeakSignalDbMin;
+			}
+			if (next > MainForm.WeakSignalDbMax)
+			{
+				next = MainForm.WeakSignalDbMax;
+			}
+			bool atWall = (next == current);
+			bool persistFailed = false;
+			if (!atWall)
+			{
+				MainForm.WeakSignalDb = (float)next;
+				MainForm.StrongSignalDb = (float)(next + MainForm.StrongSignalDbGap);
+				try
+				{
+					Utils.SaveSetting("A11y.WeakSignalDb", next);
+					Utils.SaveSetting("A11y.StrongSignalDb", next + MainForm.StrongSignalDbGap);
+				}
+				catch (Exception ex)
+				{
+					persistFailed = true;
+					this._accessibilityAnnouncer.Diag("THRESHOLD save failed " + ex.GetType().Name + ": " + ex.Message);
+				}
+			}
+			string text = "扫描门限 " + next + " 分贝";
+			if (atWall)
+			{
+				text += (next >= MainForm.WeakSignalDbMax) ? "，已达最高" : "，已达最低";
+			}
+			else
+			{
+				text += (direction < 0) ? "，更灵敏" : "，更严格";
+				string hint = this.OnceHint("scan-threshold", "。高出底噪多少分贝算有信号，扫描和信号列表都按它判");
+				if (hint != null)
+				{
+					text += hint;
+				}
+			}
+			if (persistFailed)
+			{
+				text += "，这个设置没能存下来，重启会还原";
+			}
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("SHORTCUT THRESHOLD weak=" + next + " strong=" + (next + MainForm.StrongSignalDbGap) + " dir=" + direction + " wall=" + (atWall ? "1" : "0"));
+			}
+			if (atWall)
+			{
+				string wallKey = "threshold:" + direction;
+				bool repeated = (this._thresholdWallKey == wallKey)
+					&& ((DateTime.Now - this._thresholdWallAt).TotalMilliseconds < (double)MainForm.ThresholdWallRepeatMs);
+				this._thresholdWallKey = wallKey;
+				this._thresholdWallAt = DateTime.Now;
+				if (repeated)
+				{
+					return;
+				}
+			}
+			else
+			{
+				this._thresholdWallKey = null;
+			}
+			this._accessibilityAnnouncer.Announce(text, true);
 		}
 
 		/// <summary>
@@ -7670,7 +7889,7 @@ namespace SDRSharp
 			{
 				return 0.0;
 			}
-			string normalized = text.Trim().Replace("点", ".");
+			string normalized = MainForm.NormalizeDecimalPointText(text).Trim();
 			Match match = Regex.Match(normalized, "^([0-9]+(?:\\.[0-9]+)?)\\s*(样本每秒|千样本每秒|兆样本每秒|sample/sec|ksample/sec|Msample/sec)$", RegexOptions.IgnoreCase);
 			if (!match.Success)
 			{
@@ -7834,7 +8053,7 @@ namespace SDRSharp
 			string fractionText = fraction.ToString(CultureInfo.InvariantCulture)
 				.PadLeft(fractionDigits, '0')
 				.TrimEnd('0');
-			return whole + "点" + AccessibilityAnnouncer.SpaceFractionDigits(fractionText) + " " + unitName;
+			return whole + "点" + AccessibilityAnnouncer.ReadFractionDigits(fractionText) + " " + unitName;
 		}
 
 		/// <summary>
@@ -7861,7 +8080,7 @@ namespace SDRSharp
 			}
 			else if (this._favoriteListActive)
 			{
-				text = "收藏列表。上下键逐条浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，N 起名或改备注。Tab 或 Escape 退出。";
+				text = "收藏列表。上下键逐条浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，N 起名或改备注，L 切换按频率或按名字排序，E 导出全部收藏，I 导入收藏文件。Tab 或 Escape 退出。";
 			}
 			else if (this._signalListActive)
 			{
@@ -7892,7 +8111,7 @@ namespace SDRSharp
 		{
 			string text = "完整键位清单。单按 F1 只念当前位置相关的几条。";
 			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。结尾还能带模式，一次把频率和解调方式都定下来：AM、FM、NFM、LSB、USB、CW，例如 118.1AM 是 118.1 兆赫调幅，99.5FM 是调频广播；带模式又带小数点、没写单位时按兆赫算，播报会把完整频率念出来，猜错一听就知道。不想记频率就写波段名，例如 49米、业余40米、航空通信、中波广播，程序会跳到这个波段的中间，并用这个波段常用的解调方式。";
-			text += "F5 打开或关闭收藏列表：上下键浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，Escape 退出。";
+			text += "F5 打开或关闭收藏列表：上下键浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，N 起名或改备注，L 在按频率和按名字之间切换排序，退出列表会复位成按频率；E 把全部收藏导出成收藏电台文件夹里的一个文本文件，I 选一个这样的文本文件导入，同一频率的更新模式和设置，新频率直接加进来，Escape 退出。";
 			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，L 在按强度和按频率之间切换排序，进列表默认按强度，Escape 退出。";
 			text += "F10 打开或关闭录音列表：上下键浏览，Home 和 End 到两端，回车用系统播放器播放，Escape 退出。列表在打开那一刻扫描文件夹，刚录完的文件退出再按一次就能看到。";
 			text += "F9 巡听当前波段：先扫一遍，再逐个停在信号上让你听，Ctrl 加 F9 是循环巡听，Escape 停止。扫描结果同时进入信号列表，听完按 F8 还能翻。";
@@ -7922,7 +8141,8 @@ namespace SDRSharp
 			text += "滤波器阶数：Ctrl 加 Shift 加 T 增大，加 Y 减小，每次一百阶；要更细就按 Shift 加同一个键，每次十阶。阶数越大滤波越陡，也越费处理器。";
 			text += "解调细节开关：Ctrl 加 Shift 加 O 开关 FM 立体声，只在 WFM 下有效；加 B 循环切换滤波器窗类型，会念出名称；加 H 开关同步检波，AM、DSB、USB、LSB 可用；加 Z 开关抗衰落，要先开同步检波，并且只在 AM 或 DSB 下有效；加 M 静音或取消静音。";
 			text += "频率校正：Ctrl 加 Shift 加 P 增大，加 V 减小，每次五 ppm；按住 Shift 再按同一个键是精调，每次一 ppm。加 F 只念当前值，加 0 归零；只按 Shift 加 0 也能归零。这个值是补晶振误差的，设了之后硬件收到的频率会挪动，显示频率不变；调完声音反而更差，就往反方向调。这个值和带宽、静噪一样按波段按模式各记一份，换波段会自动换成那一段存的数；某一段第一次用时从你上一次设的值起步，不会归零。程序启动时会念一次当前生效的值，不用先按键确认。";
-			text += "F2 念当前状态摘要：频率、波段、模式、带宽、关键参数，加上信号强度、底噪、采样率、调谐方式；超过 24 兆赫的正交采样波段还会念当前射频增益，是自动还是多少分贝，调增益时按它核对。Ctrl 加 Shift 加 F2 念本波段本模式保存的完整参数：带宽、滤波器阶数、静噪、自动增益、频率校正，换波段前想核对一遍时用。";
+			text += "F2 念当前状态摘要：频率、波段、模式、带宽、关键参数，加上信号强度、底噪、采样率、调谐方式；超过 24 兆赫的正交采样波段还会念当前射频增益，是自动还是多少分贝，调增益时按它核对。Ctrl 加 Shift 加 1 在详版和简版之间切换并记进配置：详版念全部，简版只念频率、波段、模式、带宽，外加停止或静音。Ctrl 加 Shift 加 F2 念本波段本模式保存的完整参数：带宽、滤波器阶数、静噪、自动增益、频率校正，换波段前想核对一遍时用。";
+			text += "扫描门限：Ctrl 加 Shift 加 8 增大、加 7 减小，每次一分贝，范围二到三十，默认八；它管的是高出底噪多少分贝才算有信号，扫描、信号列表、巡听、信号监视都按它判，改完立刻生效并写进配置。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪、自动增益和频率校正等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
@@ -8089,6 +8309,8 @@ namespace SDRSharp
 			this.LoadFavoriteStations();
 			this.LoadBandVolumes();
 			this.LoadBandFrontendStates();
+			// 详略档：只有写成 brief 才算简版，配置缺省（老配置、没写过）或写错都按详版走。
+			this._statusDetailBrief = string.Equals(Utils.GetStringSetting(MainForm.StatusDetailSettingKey, "full"), "brief", StringComparison.OrdinalIgnoreCase);
 			ThreadPool.QueueUserWorkItem(this.TuneThreadProc);
 			string stringSetting = Utils.GetStringSetting("stepSizes", "1 Hz,10 Hz,100 Hz,500 Hz,1 kHz,2.5 kHz,5 kHz,6.25 kHz,7.5 kHz,8.33 kHz,9 kHz,10 kHz,12.5 kHz,15 kHz,20 kHz,25 kHz,30 kHz,50 kHz,100 kHz,150 kHz,200 kHz,250 kHz,300 kHz,350 kHz,400 kHz,450 kHz,500 kHz");
 			string[] configuredSteps = stringSetting.Split(',');
@@ -10387,6 +10609,45 @@ namespace SDRSharp
 			this.UpdateSquelchAccessibleDescription();
 		}
 
+		/// <summary>
+		/// 把界面上显示的小数写法换回阿拉伯数字：「12点五 千赫」→「12.5 千赫」。
+		/// 1.8.59 起显示文本里的小数改成了汉字逐位（读屏念得准），反过来要读回数值的地方
+		/// （步进下拉、带宽输入、采样率）都得先过这一道；不认这一种写法，
+		/// 1.8.59 首测步进「12点五 千赫」就被读成 0，瀑布对齐网格除以零弹窗。
+		/// 只换「点」后紧挨着的一串汉字数字（零到九），其余字符原样保留。
+		/// </summary>
+		internal static string NormalizeDecimalPointText(string text)
+		{
+			if (string.IsNullOrEmpty(text) || text.IndexOf('点') < 0)
+			{
+				return text;
+			}
+			StringBuilder builder = new StringBuilder(text.Length);
+			bool afterPoint = false;
+			for (int i = 0; i < text.Length; i++)
+			{
+				char c = text[i];
+				if (c == '点')
+				{
+					builder.Append('.');
+					afterPoint = true;
+					continue;
+				}
+				if (afterPoint)
+				{
+					int digit = "零一二三四五六七八九".IndexOf(c);
+					if (digit >= 0)
+					{
+						builder.Append((char)('0' + digit));
+						continue;
+					}
+					afterPoint = false;
+				}
+				builder.Append(c);
+			}
+			return builder.ToString();
+		}
+
 		private static int ParseStepSize(string s)
 		{
 			int result = 0;
@@ -10394,7 +10655,7 @@ namespace SDRSharp
 			{
 				return 0;
 			}
-			Match match = Regex.Match(s.Trim().Replace("点", "."), "^([0-9]+(?:\\.[0-9]+)?)\\s*(赫兹|赫|千赫兹|千赫|兆赫兹|兆赫|吉赫兹|吉赫|Hz|kHz|MHz|GHz)$", RegexOptions.IgnoreCase);
+			Match match = Regex.Match(MainForm.NormalizeDecimalPointText(s).Trim(), "^([0-9]+(?:\\.[0-9]+)?)\\s*(赫兹|赫|千赫兹|千赫|兆赫兹|兆赫|吉赫兹|吉赫|Hz|kHz|MHz|GHz)$", RegexOptions.IgnoreCase);
 			if (match.Success)
 			{
 				long multiplier;
@@ -10440,7 +10701,7 @@ namespace SDRSharp
 				return false;
 			}
 			double rawValue;
-			if (!double.TryParse(text.Trim().Replace("点", "."), NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out rawValue))
+			if (!double.TryParse(MainForm.NormalizeDecimalPointText(text).Trim(), NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out rawValue))
 			{
 				return false;
 			}
@@ -10473,14 +10734,19 @@ namespace SDRSharp
 		{
 			if (!this._configuringSnap)
 			{
-				this.waterfall.UseSnap = this.snapFrequencyCheckBox.Checked;
-				this.spectrumAnalyzer.UseSnap = this.snapFrequencyCheckBox.Checked;
 				int num = MainForm.ParseStepSize(this.stepSizeComboBox.Text);
-				if (num > 0 && num != this._stepSize)
+				// 对齐网格要拿步进取整，步进为 0 就是除以零。1.8.59 首测就栽在这：
+				// 下拉文本改成汉字小数（「12点五 千赫」）后旧解析读成了 0，对齐网格却照样打开，
+				// 鼠标一划过瀑布就弹「尝试除以零」。所以先认 num > 0，认不出来就不许开对齐网格。
+				bool snap = this.snapFrequencyCheckBox.Checked && num > 0;
+				this.waterfall.UseSnap = snap;
+				this.spectrumAnalyzer.UseSnap = snap;
+				// 步进没变但两个视图还没拿到步进（旧值 0）时也要补写进去，不能只看 _stepSize。
+				if (num > 0 && (num != this._stepSize || this.waterfall.StepSize != num || this.spectrumAnalyzer.StepSize != num))
 				{
 					this.waterfall.StepSize = num;
 					this.spectrumAnalyzer.StepSize = num;
-					if (this.snapFrequencyCheckBox.Checked && this.SourceIsTunable && !this._applyingModeState)
+					if (snap && this.SourceIsTunable && !this._applyingModeState)
 					{
 						long frequency = (this._centerFrequency + num / 2) / num * num;
 						this.UpdateCenterFrequency(frequency, false, false);

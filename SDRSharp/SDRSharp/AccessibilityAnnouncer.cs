@@ -1244,27 +1244,34 @@ namespace SDRSharp
 			{
 				'0'
 			});
-			return num.ToString(CultureInfo.InvariantCulture) + "点" + AccessibilityAnnouncer.SpaceFractionDigits(text) + " " + unitName;
+			return num.ToString(CultureInfo.InvariantCulture) + "点" + AccessibilityAnnouncer.ReadFractionDigits(text) + " " + unitName;
 		}
 
 		/// <summary>
-		/// 小数部分逐位分隔：避免「点76071」被 TTS 读成「七万六千零七十一」，
-		/// 逐位空格后 TTS 念成「七 六 零 七 一」。一位小数原样返回，不加空格。
+		/// 小数部分换成汉字数字逐位念：避免「点76071」被 TTS 读成「七万六千零七十一」。
+		/// 1.8.58 曾用空格隔开「7 6 0 7 1」，逐位是读对了，但每个数字之间多一次停顿，
+		/// 一句状态里挂两三个小数就拖得很长；换成「七六零七一」后 TTS 逐字直读、连贯无歧义，
+		/// 一位小数也照样换成汉字（读出来与原来的「点五」一致）。只处理 0 到 9，
+		/// 遇到别的字符原样保留，绝不丢字。
 		/// </summary>
-		public static string SpaceFractionDigits(string digits)
+		public static string ReadFractionDigits(string digits)
 		{
-			if (string.IsNullOrEmpty(digits) || digits.Length == 1)
+			if (string.IsNullOrEmpty(digits))
 			{
 				return digits;
 			}
-			StringBuilder builder = new StringBuilder(digits.Length * 2 - 1);
+			StringBuilder builder = new StringBuilder(digits.Length);
 			for (int i = 0; i < digits.Length; i++)
 			{
-				if (i > 0)
+				char c = digits[i];
+				if (c >= '0' && c <= '9')
 				{
-					builder.Append(' ');
+					builder.Append("零一二三四五六七八九"[c - '0']);
 				}
-				builder.Append(digits[i]);
+				else
+				{
+					builder.Append(c);
+				}
 			}
 			return builder.ToString();
 		}
