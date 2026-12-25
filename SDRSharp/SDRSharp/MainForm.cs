@@ -4449,6 +4449,11 @@ namespace SDRSharp
 					case Keys.NumPad8:
 						this.AdjustScanThresholdForKeyboard(1);
 						return true;
+					// 上次扫描结果（1.8.63）：6 是 Ctrl+Shift 数字组里还空着的键，紧挨 7/8 门限。
+					case Keys.D6:
+					case Keys.NumPad6:
+						this.OpenLastScanResultsForKeyboard();
+						return true;
 					case Keys.A:
 						this.SwitchDemodulatorByKeyboard(this.amRadioButton);
 						return true;
@@ -8154,6 +8159,7 @@ namespace SDRSharp
 			text += "频率校正：Ctrl 加 Shift 加 P 增大，加 V 减小，每次五 ppm；按住 Shift 再按同一个键是精调，每次一 ppm。加 F 只念当前值，加 0 归零。这个值是补晶振误差的，设了之后硬件收到的频率会挪动，显示频率不变；调完声音反而更差，就往反方向调。这个值和带宽、静噪一样按波段按模式各记一份，换波段会自动换成那一段存的数；某一段第一次用时从你上一次设的值起步，不会归零。程序启动时会念一次当前生效的值，不用先按键确认。";
 			text += "F2 念当前状态摘要：频率、波段、模式、带宽、关键参数，加上信号强度、底噪、采样率、调谐方式；超过 24 兆赫的正交采样波段还会念当前射频增益，是自动还是多少分贝，调增益时按它核对。Ctrl 加 Shift 加 1 在详版和简版之间切换并记进配置：详版念全部，简版只念频率、波段、模式、带宽，外加停止或静音。Ctrl 加 Shift 加 F2 念本波段本模式保存的完整参数：带宽、滤波器阶数、静噪、自动增益、频率校正，换波段前想核对一遍时用。";
 			text += "扫描门限：Ctrl 加 Shift 加 8 增大、加 7 减小，每次一分贝，范围二到三十，出厂默认八；它管的是高出底噪多少分贝才算有信号，扫描、信号列表、巡听、信号监视都按它判，改完立刻生效并写进配置。";
+			text += "上次扫描结果：每次按 F9 扫完会自动存一份，关掉程序再打开，按 Ctrl 加 Shift 加 6 就能调出来接着听，同样能用上下键浏览、空格调到此处、按 A 加入收藏；只留最近一次非空的扫描，按 Ctrl 加 Shift 加 9 清空信号列表时会一起删掉。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪、自动增益和频率校正等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会停在最近的边界，并念出停在哪；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";

@@ -571,6 +571,11 @@ namespace SDRSharp
 			this._signalListSort = (this._signalListSort == MainForm.SignalListSort.Strength) ? MainForm.SignalListSort.Frequency : MainForm.SignalListSort.Strength;
 			this.ApplySignalListSort();
 			this._signalListCursor = 0;
+			if (this._signalListSource == MainForm.SignalListSource.Scan)
+			{
+				// 1.8.63：换了排序就把落盘的那份也按新顺序重写，次日调出来与退出前一致。
+				this.SaveScanResultsToDisk();
+			}
 			// 排序在耳朵上只有一句“已按什么排序”，事后无法判断数组到底排没排、
 			// 排的是哪一种序，所以把序、条数和第一条的频率与电平一起记下来。
 			this._accessibilityAnnouncer.Diag("SIGNAL LIST sort=" + ((this._signalListSort == MainForm.SignalListSort.Frequency) ? "frequency" : "strength") + " count=" + this._signalListFrequencies.Length + " cursor=" + this._signalListCursor + " first=" + ((this._signalListFrequencies.Length > 0) ? this._signalListFrequencies[0] : 0L) + " level=" + ((this._signalListLevels.Length > 0) ? this._signalListLevels[0] : float.NaN));
@@ -707,7 +712,7 @@ namespace SDRSharp
 				return;
 			}
 			this._signalListActive = false;
-			// 快照留着：全扫一次两百秒，扫完关掉列表再导出是真实用法。
+			// 快照留着：全扫一次两百秒，扫完关掉列表再导出是真实用法；扫描结果另外已由 SaveScanResultsToDisk 落盘。
 			// 这个方法还被「按 F5 或 F10 切到别的列表」调用，那条路径清空等于把结果一起带走；
 			// 列表本来就是一次性快照，下一次 F8 或 R 自己会覆盖，不存在「以为它还跟着频谱走」。
 			// 来源、采样时刻、排序都不复位：导出要用它们写表头，复位之后文件名会从「扫描」

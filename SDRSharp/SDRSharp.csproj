@@ -128,6 +128,7 @@
     <Compile Include="SDRSharp\MainForm.A11yFrontendGain.cs" />
     <Compile Include="SDRSharp\MainForm.A11ySignalMeter.cs" />
     <Compile Include="SDRSharp\MainForm.A11yExport.cs" />
+    <Compile Include="SDRSharp\MainForm.A11yScanStore.cs" />
     <Compile Include="SDRSharp\MainForm.A11yRecorder.cs" />
     <Compile Include="SDRSharp\MainForm.A11yStorage.cs" />
     <Compile Include="SDRSharp\MainForm.A11yFavorites.cs" />

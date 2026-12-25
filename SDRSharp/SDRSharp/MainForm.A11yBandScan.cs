@@ -1603,6 +1603,9 @@ namespace SDRSharp
 			this._signalListActive = true;
 			this._scanFoundFrequencies.Clear();
 			this._scanFoundLevels.Clear();
+			// 1.8.63：扫描结果自动落盘，关掉程序再开按 Ctrl+Shift+6 还能调出来。
+			// 放在排序定下来之后，存进去的行序与当时念的「最强的是」「最低的是」一致。
+			this.SaveScanResultsToDisk();
 		}
 	}
 }
