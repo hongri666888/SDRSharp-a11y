@@ -7834,7 +7834,7 @@ namespace SDRSharp
 			string fractionText = fraction.ToString(CultureInfo.InvariantCulture)
 				.PadLeft(fractionDigits, '0')
 				.TrimEnd('0');
-			return whole + "点" + fractionText + " " + unitName;
+			return whole + "点" + AccessibilityAnnouncer.SpaceFractionDigits(fractionText) + " " + unitName;
 		}
 
 		/// <summary>

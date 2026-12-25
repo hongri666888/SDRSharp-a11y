@@ -1219,7 +1219,7 @@ namespace SDRSharp
 		{
 			if (frequency < 1000L)
 			{
-				return frequency.ToString(CultureInfo.InvariantCulture) + "赫";
+				return frequency.ToString(CultureInfo.InvariantCulture) + " 赫";
 			}
 			if (frequency < 1000000L)
 			{
@@ -1238,13 +1238,35 @@ namespace SDRSharp
 			long num2 = frequency % unit;
 			if (num2 == 0L)
 			{
-				return num.ToString(CultureInfo.InvariantCulture) + unitName;
+				return num.ToString(CultureInfo.InvariantCulture) + " " + unitName;
 			}
 			string text = num2.ToString(CultureInfo.InvariantCulture).PadLeft(fractionDigits, '0').TrimEnd(new char[]
 			{
 				'0'
 			});
-			return num.ToString(CultureInfo.InvariantCulture) + "点" + text + unitName;
+			return num.ToString(CultureInfo.InvariantCulture) + "点" + AccessibilityAnnouncer.SpaceFractionDigits(text) + " " + unitName;
+		}
+
+		/// <summary>
+		/// 小数部分逐位分隔：避免「点76071」被 TTS 读成「七万六千零七十一」，
+		/// 逐位空格后 TTS 念成「七 六 零 七 一」。一位小数原样返回，不加空格。
+		/// </summary>
+		public static string SpaceFractionDigits(string digits)
+		{
+			if (string.IsNullOrEmpty(digits) || digits.Length == 1)
+			{
+				return digits;
+			}
+			StringBuilder builder = new StringBuilder(digits.Length * 2 - 1);
+			for (int i = 0; i < digits.Length; i++)
+			{
+				if (i > 0)
+				{
+					builder.Append(' ');
+				}
+				builder.Append(digits[i]);
+			}
+			return builder.ToString();
 		}
 
 		/// <summary>
@@ -1263,7 +1285,7 @@ namespace SDRSharp
 			AccessibilityAnnouncer.AppendSegment(stringBuilder, num4, "赫");
 			if (stringBuilder.Length == 0)
 			{
-				stringBuilder.Append("零赫");
+				stringBuilder.Append("零 赫");
 			}
 			return stringBuilder.ToString();
 		}
@@ -1279,7 +1301,7 @@ namespace SDRSharp
 				builder.Append(' ');
 			}
 			builder.Append(value.ToString(CultureInfo.InvariantCulture));
-			builder.Append(unitName);
+			builder.Append(' ').Append(unitName);
 		}
 
 		/// <summary>

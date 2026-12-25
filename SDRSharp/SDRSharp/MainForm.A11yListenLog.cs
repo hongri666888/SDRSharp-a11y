@@ -204,7 +204,7 @@ namespace SDRSharp
 			line.Append(startedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
 			line.Append(" | ").Append(frequency.ToString(CultureInfo.InvariantCulture));
 			line.Append(" | ").Append(detector.ToString());
-			line.Append(" | ").Append(MainForm.StripDetectorPrefix(detector, this.DescribeDetectorName(detector)));
+			line.Append(" | ").Append(MainForm.StripDetectorPrefix(detector, this.DescribeDetectorType(detector)));
 			line.Append(" | ").Append(string.IsNullOrEmpty(stationName) ? "-" : stationName);
 			line.Append(" | ").Append(source);
 			line.Append(" | ").Append(MainForm.FormatRecordingDuration(seconds));
@@ -380,39 +380,6 @@ namespace SDRSharp
 				text.Append("，").Append(parts[7]);
 			}
 			return text.ToString();
-		}
-
-		/// <summary>
-		/// 由枚举反查界面上的模式名，和 DescribeDemodulator 走同一份可访问名称，
-		/// 所以日志里写的和耳朵听到的永远是一个词。
-		/// </summary>
-		private string DescribeDetectorName(SDRSharp.Radio.DetectorType detector)
-		{
-			RadioButton[] buttons = new RadioButton[]
-			{
-				this.wfmRadioButton,
-				this.nfmRadioButton,
-				this.amRadioButton,
-				this.usbRadioButton,
-				this.lsbRadioButton,
-				this.dsbRadioButton,
-				this.cwRadioButton,
-				this.rawRadioButton
-			};
-			for (int i = 0; i < buttons.Length; i++)
-			{
-				if (buttons[i] == null)
-				{
-					continue;
-				}
-				if (this.GetModeForRadioButton(buttons[i]) != detector)
-				{
-					continue;
-				}
-				string name = buttons[i].AccessibleName;
-				return string.IsNullOrEmpty(name) ? buttons[i].Text : name;
-			}
-			return detector.ToString();
 		}
 
 		/// <summary>
