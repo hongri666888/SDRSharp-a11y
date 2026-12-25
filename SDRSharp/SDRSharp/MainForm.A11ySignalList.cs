@@ -280,7 +280,19 @@ namespace SDRSharp
 				}
 				float level = this.spectrumAnalyzer.GetLevelInDb(raw[i]);
 				// 位置判据先于形状判据：离中心太近的根本不用再看它长什么样。
-				if (MainForm.DcSpikeBins > 0 && binWidth > 0.0)
+				// 1.8.60：当前正调准的频率附近不按直流尖峰剔——硬件中心恰好落在正在收的台上时
+				// （例如航空 120.013439 正好在中心），原来会把正在听的台从列表里滤掉。
+				bool tunedHere = false;
+				if (this.Frequency > 0L)
+				{
+					long tunedTolerance = (long)this.FilterBandwidth / 2L;
+					if (tunedTolerance < 1L)
+					{
+						tunedTolerance = 1L;
+					}
+					tunedHere = Math.Abs(frequency - this.Frequency) <= tunedTolerance;
+				}
+				if (MainForm.DcSpikeBins > 0 && binWidth > 0.0 && !tunedHere)
 				{
 					double offset = Math.Abs((double)(frequency - centerFrequency));
 					if (offset < binWidth * (double)MainForm.DcSpikeBins)
@@ -625,6 +637,67 @@ namespace SDRSharp
 			}
 			this._signalListFrequencies = frequencies;
 			this._signalListLevels = levels;
+		}
+
+		/// <summary>
+		/// A（信号列表里，1.8.60）：把列表里的信号一次全部加入收藏。
+		/// 已有同频率的收藏跳过不动（不改用户的模式和名字），只新增没有的。
+		/// 新条目只存频率：扫描结果没记每个台当时的解调模式，乱写一个模式
+		/// 会让逗号句号跳过去时切错解调；不带模式就沿用跳到时的当前设置。
+		/// </summary>
+		private void AddSignalListToFavoritesForKeyboard()
+		{
+			if (this._favoritesLoadFailed)
+			{
+				// 收藏文件那次没读出来，内存里的表是空的；这时加进去再写盘会盖掉原收藏。
+				this._accessibilityAnnouncer.Announce("收藏文件这次没读出来，先不加入，免得把原来的收藏盖掉", false);
+				return;
+			}
+			if (this._signalListFrequencies.Length == 0)
+			{
+				this._accessibilityAnnouncer.Announce("列表里没有信号，先扫描或按 R 刷新", false);
+				return;
+			}
+			int added = 0;
+			int skipped = 0;
+			for (int i = 0; i < this._signalListFrequencies.Length; i++)
+			{
+				long frequency = this._signalListFrequencies[i];
+				if (frequency <= 0L || this.FindFavoriteIndex(frequency) >= 0)
+				{
+					skipped++;
+					continue;
+				}
+				MainForm.FavoriteStation station = default(MainForm.FavoriteStation);
+				station.Frequency = frequency;
+				station.HasMode = false;
+				station.State = null;
+				station.Name = string.Empty;
+				this._favoriteStations.Add(station);
+				added++;
+			}
+			if (added == 0)
+			{
+				if (this._accessibilityAnnouncer.DiagEnabled)
+				{
+					this._accessibilityAnnouncer.Diag("FAVORITE ADD-SCAN added=0 skipped=" + skipped + " count=" + this._favoriteStations.Count);
+				}
+				this._accessibilityAnnouncer.Announce("列表里的信号都已在收藏中，没有新增，现在共 " + this._favoriteStations.Count + " 个收藏", false);
+				return;
+			}
+			this.ApplyFavoriteSort();
+			this.SaveFavoriteStations();
+			if (this._accessibilityAnnouncer.DiagEnabled)
+			{
+				this._accessibilityAnnouncer.Diag("FAVORITE ADD-SCAN added=" + added + " skipped=" + skipped + " count=" + this._favoriteStations.Count);
+			}
+			string text = "已把 " + added + " 个信号加入收藏";
+			if (skipped > 0)
+			{
+				text += "，另有 " + skipped + " 个已在收藏里没动";
+			}
+			text += "，现在共 " + this._favoriteStations.Count + " 个";
+			this._accessibilityAnnouncer.Announce(text, false);
 		}
 
 		private void ExitSignalList(bool announce = true)

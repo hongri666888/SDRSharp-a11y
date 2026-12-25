@@ -1,10 +1,12 @@
 using SDRSharp.Radio;
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace SDRSharp
@@ -25,6 +27,8 @@ namespace SDRSharp
 				return;
 			}
 			AppDomain.CurrentDomain.UnhandledException += Program.CurrentDomain_UnhandledException;
+			// 1.8.60：没 await 的任务里漏出来的异常也要落日志，不让它升级成进程级崩溃。
+			TaskScheduler.UnobservedTaskException += Program.TaskScheduler_UnobservedTaskException;
 			if (Environment.OSVersion.Platform == PlatformID.Win32Windows || Environment.OSVersion.Platform == PlatformID.Win32NT)
 			{
 				Process currentProcess = Process.GetCurrentProcess();
@@ -56,6 +60,16 @@ namespace SDRSharp
 		}
 
 		/// <summary>
+		/// 没被 await 的任务里漏出来的异常（1.8.60 起）：同样落崩溃日志，并标记已观察，
+		/// 不让它升级成进程级未处理异常。只记一次，不弹窗。
+		/// </summary>
+		private static void TaskScheduler_UnobservedTaskException(object sender, UnobservedTaskExceptionEventArgs e)
+		{
+			Program.WriteCrashReport("后台任务", e.Exception);
+			e.SetObserved();
+		}
+
+		/// <summary>
 		/// 界面线程未处理异常（1.8.59 起）：记日志 + 念一句，不弹模态框、不退出进程。
 		/// 只接得住界面线程；后台线程仍走 CurrentDomain_UnhandledException。
 		/// </summary>
@@ -76,20 +90,99 @@ namespace SDRSharp
 		/// 追加写，不覆盖上一次——连着崩两次时，第一次的记录才是现场。
 		/// 用程序目录而不是相对路径：从快捷方式启动时工作目录不一定是程序目录。
 		/// </summary>
+		// 崩溃日志单个文件上限（1.8.60）：超了就把旧的改名成 crash.old.txt，只留一份旧的，
+		// 免得异常反复触发时 crash.txt 越写越大、把磁盘慢慢吃满。
+		private const long CrashReportMaxBytes = 262144L;
+
 		internal static void WriteCrashReport(string source, Exception exception)
 		{
 			try
 			{
 				string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestLogs");
 				Directory.CreateDirectory(folder);
+				string crashPath = Path.Combine(folder, "crash.txt");
+				try
+				{
+					if (File.Exists(crashPath) && new FileInfo(crashPath).Length >= Program.CrashReportMaxBytes)
+					{
+						string oldPath = Path.Combine(folder, "crash.old.txt");
+						if (File.Exists(oldPath))
+						{
+							File.Delete(oldPath);
+						}
+						File.Move(crashPath, oldPath);
+					}
+				}
+				catch (Exception)
+				{
+				}
 				StringBuilder text = new StringBuilder();
 				text.Append("==== ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff")).Append(" [").Append(source).AppendLine("] ====");
 				text.AppendLine((exception == null) ? "(exception == null)" : exception.ToString());
 				text.AppendLine();
-				File.AppendAllText(Path.Combine(folder, "crash.txt"), text.ToString(), new UTF8Encoding(false));
+				File.AppendAllText(crashPath, text.ToString(), new UTF8Encoding(false));
 			}
 			catch (Exception)
 			{
+			}
+		}
+
+		/// <summary>
+		/// 启动时问一次「上次运行有没有留下没念过的崩溃记录」（1.8.60）。
+		/// 有就返回一句短提示并记下已提示的文件长度（TestLogs\crash.seen）；
+		/// 没有、或者这份已经提示过、或者日志被清过，返回 null。
+		/// 只读不删，崩溃日志照旧留给排查。
+		/// </summary>
+		internal static string ConsumeCrashNotice()
+		{
+			try
+			{
+				string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestLogs");
+				string crashPath = Path.Combine(folder, "crash.txt");
+				string seenPath = Path.Combine(folder, "crash.seen");
+				long current = File.Exists(crashPath) ? new FileInfo(crashPath).Length : 0L;
+				long seen = 0L;
+				try
+				{
+					if (File.Exists(seenPath))
+					{
+						long.TryParse(File.ReadAllText(seenPath, Encoding.UTF8).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out seen);
+					}
+				}
+				catch (Exception)
+				{
+					seen = 0L;
+				}
+				if (current <= 0L)
+				{
+					if (seen != 0L)
+					{
+						try
+						{
+							File.WriteAllText(seenPath, "0", new UTF8Encoding(false));
+						}
+						catch (Exception)
+						{
+						}
+					}
+					return null;
+				}
+				if (current <= seen)
+				{
+					return null;
+				}
+				try
+				{
+					File.WriteAllText(seenPath, current.ToString(CultureInfo.InvariantCulture), new UTF8Encoding(false));
+				}
+				catch (Exception)
+				{
+				}
+				return "上次运行出过一次错，已经记进崩溃日志";
+			}
+			catch (Exception)
+			{
+				return null;
 			}
 		}
 

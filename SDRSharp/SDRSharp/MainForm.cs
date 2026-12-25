@@ -3451,6 +3451,9 @@ namespace SDRSharp
 		// 开流之后再等一会儿的"开好了"播报，用来确认这一段到底有没有信号。
 		private System.Windows.Forms.Timer _autoStartReportTimer;
 
+		// 上次运行留下的崩溃记录提示（1.8.60）：启动时取一次，拼进启动播报里，念过就清空。
+		private string _startupCrashNotice;
+
 		public MainForm()
 		{
 			this._hookManager = new HookManager();
@@ -4016,6 +4019,17 @@ namespace SDRSharp
 								this._owner.RefreshSignalListByKey();
 							}
 							break;
+						// A 取 Add：把列表里的信号一次全部加入收藏（1.8.60）；带修饰键交回全局（Ctrl+Shift+A 是 AM）。
+						case Keys.A:
+							if (ctrl || shift || alt)
+							{
+								signalListHandled = false;
+							}
+							else
+							{
+								this._owner.AddSignalListToFavoritesForKeyboard();
+							}
+							break;
 						// L 只在列表里改排序，不动全局的解调模式（裸 L 是 LSB）。
 						case Keys.L:
 							if (ctrl || shift || alt)
@@ -4412,6 +4426,7 @@ namespace SDRSharp
 						return true;
 					// 收听日志摘要（M35）：3 与日志、录音一类"事后回看"的东西归在一起。
 					case Keys.D3:
+					case Keys.NumPad3:
 						this.AnnounceListenLogSummary();
 						return true;
 					// 一键清空数据（M38）：9 是这一族里唯一还空着的数字键。
@@ -8071,7 +8086,7 @@ namespace SDRSharp
 			}
 			else if (this._spectrumReaderActive)
 			{
-				text = "频谱区。左右键按当前步进移动光标，Home 和 End 到显示范围两端，空格把电台调到光标所在频率，Ctrl 加 P 列出当前范围的信号。Tab 或 Escape 退出。";
+				text = "频谱区。左右键按当前步进移动光标，Home 和 End 到显示范围两端，空格把电台调到光标所在频率，Ctrl 加 P 念当前范围最强的信号。Tab 或 Escape 退出。";
 			}
 			else if (this._recordingListActive)
 			{
@@ -8084,7 +8099,7 @@ namespace SDRSharp
 			}
 			else if (this._signalListActive)
 			{
-				text = "信号列表。上下键逐条浏览，Home 和 End 到两端，空格把电台调到这里，R 重新扫描，L 在按强度和按频率之间切换排序，Ctrl 加 Shift 加 E 存成文本文件。Tab 或 Escape 退出。";
+				text = "信号列表。上下键逐条浏览，Home 和 End 到两端，空格把电台调到这里，R 重新扫描，L 在按强度和按频率之间切换排序，Ctrl 加 Shift 加 E 存成文本文件，A 把列表里的信号全部加入收藏。Tab 或 Escape 退出。";
 			}
 			else if (this._tourListening)
 			{
@@ -8112,7 +8127,7 @@ namespace SDRSharp
 			string text = "完整键位清单。单按 F1 只念当前位置相关的几条。";
 			text += "Ctrl 加 Shift 加 G 直接输入频率，可以带 K 或 M 做单位，例如 118M；不带单位按赫兹处理，带小数就必须写单位。结尾还能带模式，一次把频率和解调方式都定下来：AM、FM、NFM、LSB、USB、CW，例如 118.1AM 是 118.1 兆赫调幅，99.5FM 是调频广播；带模式又带小数点、没写单位时按兆赫算，播报会把完整频率念出来，猜错一听就知道。不想记频率就写波段名，例如 49米、业余40米、航空通信、中波广播，程序会跳到这个波段的中间，并用这个波段常用的解调方式。";
 			text += "F5 打开或关闭收藏列表：上下键浏览，Home 和 End 到两端，空格把电台调到这一条，Delete 删除这一条，N 起名或改备注，L 在按频率和按名字之间切换排序，退出列表会复位成按频率；E 把全部收藏导出成收藏电台文件夹里的一个文本文件，I 选一个这样的文本文件导入，同一频率的更新模式和设置，新频率直接加进来，Escape 退出。";
-			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，L 在按强度和按频率之间切换排序，进列表默认按强度，Escape 退出。";
+			text += "F8 打开或关闭信号列表：上下键浏览，Home 和 End 到两端，空格把电台调到该信号，R 重新扫描，L 在按强度和按频率之间切换排序，A 把列表里的信号全部加入收藏（已有的频率跳过），进列表默认按强度，Escape 退出。";
 			text += "F10 打开或关闭录音列表：上下键浏览，Home 和 End 到两端，回车用系统播放器播放，Escape 退出。列表在打开那一刻扫描文件夹，刚录完的文件退出再按一次就能看到。";
 			text += "F9 巡听当前波段：先扫一遍，再逐个停在信号上让你听，Ctrl 加 F9 是循环巡听，Escape 停止。扫描结果同时进入信号列表，听完按 F8 还能翻。";
 			text += "松掉修饰键单按 S 是全频段扫描：按频率升序把三十二个波段各扫一遍，每一段都自动换成那一段自己的解调模式和带宽，预计两分钟左右。扫描中每开始一段会念第几段和波段名；再按 S 或按 Escape 立刻停止，已经扫到的会进信号列表，按频率从低到高排，按 L 可以改成按强度。扫完频率、中心、模式、带宽、音量和静音都会回到开扫前。正在录音时不让开扫，守听和信号监视会被自动暂停，扫完恢复。";
@@ -8142,7 +8157,7 @@ namespace SDRSharp
 			text += "解调细节开关：Ctrl 加 Shift 加 O 开关 FM 立体声，只在 WFM 下有效；加 B 循环切换滤波器窗类型，会念出名称；加 H 开关同步检波，AM、DSB、USB、LSB 可用；加 Z 开关抗衰落，要先开同步检波，并且只在 AM 或 DSB 下有效；加 M 静音或取消静音。";
 			text += "频率校正：Ctrl 加 Shift 加 P 增大，加 V 减小，每次五 ppm；按住 Shift 再按同一个键是精调，每次一 ppm。加 F 只念当前值，加 0 归零；只按 Shift 加 0 也能归零。这个值是补晶振误差的，设了之后硬件收到的频率会挪动，显示频率不变；调完声音反而更差，就往反方向调。这个值和带宽、静噪一样按波段按模式各记一份，换波段会自动换成那一段存的数；某一段第一次用时从你上一次设的值起步，不会归零。程序启动时会念一次当前生效的值，不用先按键确认。";
 			text += "F2 念当前状态摘要：频率、波段、模式、带宽、关键参数，加上信号强度、底噪、采样率、调谐方式；超过 24 兆赫的正交采样波段还会念当前射频增益，是自动还是多少分贝，调增益时按它核对。Ctrl 加 Shift 加 1 在详版和简版之间切换并记进配置：详版念全部，简版只念频率、波段、模式、带宽，外加停止或静音。Ctrl 加 Shift 加 F2 念本波段本模式保存的完整参数：带宽、滤波器阶数、静噪、自动增益、频率校正，换波段前想核对一遍时用。";
-			text += "扫描门限：Ctrl 加 Shift 加 8 增大、加 7 减小，每次一分贝，范围二到三十，默认八；它管的是高出底噪多少分贝才算有信号，扫描、信号列表、巡听、信号监视都按它判，改完立刻生效并写进配置。";
+			text += "扫描门限：Ctrl 加 Shift 加 8 增大、加 7 减小，每次一分贝，范围二到三十，出厂默认八；它管的是高出底噪多少分贝才算有信号，扫描、信号列表、巡听、信号监视都按它判，改完立刻生效并写进配置。";
 			text += "切换解调模式：Ctrl 加 Shift 加 A 是 AM，N 是 NFM，W 是 WFM，L 是 LSB，U 是 USB，D 是 DSB，C 是 CW，R 是 RAW。";
 			text += "只有在 WFM 或 NFM 模式下，Ctrl 加 Shift 加斜杠才在宽带和窄带调频之间循环。";
 			text += "Ctrl 加 Shift 加 J 进入上一个波段，加 K 进入下一个波段；每个波段、每种解调模式都独立保存带宽、滤波器、静噪、自动增益和频率校正等参数。切换波段只播报波段名称、频率、模式和带宽。波段内频率越界会回到起点；带宽范围只约束该波段自己的原生模式，其他模式使用各自的合法带宽。";
@@ -8707,6 +8722,7 @@ namespace SDRSharp
 			{
 				return;
 			}
+			this._startupCrashNotice = Program.ConsumeCrashNotice();
 			if (!this._bandwidthUserAdjusted)
 			{
 				this.RestoreCurrentModeBandwidth();
@@ -8727,7 +8743,19 @@ namespace SDRSharp
 			{
 				// 不开流就不会有"已开始接收"那句，频偏在这里单独念一次，
 				// 否则关掉自动接收的用户永远听不到这个值。
-				this.AnnounceStartupPpmCorrection();
+				// 1.8.60：上次崩溃的提示也并进这一句，不另开一段打断。
+				string startupText = this.BuildStartupPpmText();
+				if (!string.IsNullOrEmpty(this._startupCrashNotice))
+				{
+					startupText = string.IsNullOrEmpty(startupText)
+						? this._startupCrashNotice
+						: (startupText + "。" + this._startupCrashNotice);
+					this._startupCrashNotice = null;
+				}
+				if (!string.IsNullOrEmpty(startupText))
+				{
+					this._accessibilityAnnouncer.Announce(startupText, false);
+				}
 				return;
 			}
 			if (this._streamControl == null || this._streamControl.IsPlaying)
@@ -8747,7 +8775,13 @@ namespace SDRSharp
 				catch (Exception)
 				{
 				}
-				this._accessibilityAnnouncer.Announce("设备打开失败，可能被其他程序占用", false);
+				string failText = "设备打开失败，可能被其他程序占用";
+				if (!string.IsNullOrEmpty(this._startupCrashNotice))
+				{
+					failText += "。" + this._startupCrashNotice;
+					this._startupCrashNotice = null;
+				}
+				this._accessibilityAnnouncer.Announce(failText, false);
 				return;
 			}
 			this.ScheduleAutoStartReport();
@@ -8803,6 +8837,11 @@ namespace SDRSharp
 			if (this._vfo != null && this._vfo.Muted)
 			{
 				text += "，注意静音开着，按 Ctrl 加 Shift 加 M 取消";
+			}
+			if (!string.IsNullOrEmpty(this._startupCrashNotice))
+			{
+				text += "。" + this._startupCrashNotice;
+				this._startupCrashNotice = null;
 			}
 			this._accessibilityAnnouncer.Announce(text, false);
 		}

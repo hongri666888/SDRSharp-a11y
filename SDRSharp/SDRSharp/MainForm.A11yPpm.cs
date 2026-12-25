@@ -246,23 +246,6 @@ namespace SDRSharp
 			return (value == 0) ? null : ("频率校正 " + MainForm.FormatPpmNumber(value) + " ppm");
 		}
 
-		/// <summary>
-		/// 不开流的时候没有"已开始接收"那一句，频偏就在这里单独念。
-		/// </summary>
-		private void AnnounceStartupPpmCorrection()
-		{
-			if (this._accessibilityAnnouncer == null)
-			{
-				return;
-			}
-			string ppmText = this.BuildStartupPpmText();
-			if (ppmText == null)
-			{
-				return;
-			}
-			this._accessibilityAnnouncer.Announce(ppmText, false);
-		}
-
 		private string BuildPpmText(int ppm)
 		{
 			if (ppm == 0)

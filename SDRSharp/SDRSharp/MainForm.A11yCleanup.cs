@@ -427,12 +427,16 @@ namespace SDRSharp
 		private void AddCleanupDiagFiles(List<string> files)
 		{
 			string path = this._accessibilityAnnouncer.DiagFilePath;
-			if (string.IsNullOrEmpty(path))
+			if (!string.IsNullOrEmpty(path))
 			{
-				return;
+				this.AddCleanupFile(files, path);
+				this.AddCleanupFile(files, path + ".1");
 			}
-			this.AddCleanupFile(files, path);
-			this.AddCleanupFile(files, path + ".1");
+			// 1.8.60：崩溃日志和它的轮转备份也归在「诊断日志」类里一起清，
+			// 否则只能在资源管理器里手动去 TestLogs 目录删。
+			string crashFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestLogs");
+			this.AddCleanupFile(files, Path.Combine(crashFolder, "crash.txt"));
+			this.AddCleanupFile(files, Path.Combine(crashFolder, "crash.old.txt"));
 		}
 
 		private void AddCleanupFile(List<string> files, string path)
