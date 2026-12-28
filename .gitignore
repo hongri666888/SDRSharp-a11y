@@ -15,3 +15,8 @@ TestResults/
 
 # 归档的收口报告与计划文档（不入库，只留本地查阅）
 _归档/
+
+# 运行日志与崩溃记录
+*.log
+TestLogs/
+crash*.txt
